@@ -1,11 +1,6 @@
 /**
- * Sidebar reminder-notifications toggle (manual ON/OFF control).
- *
- * Compact 36px icon button designed to sit BETWEEN the language menu and the
- * collapse control in the expanded desktop sidebar header. Uses Bell /
- * BellOff from lucide-react (already a dependency) — no new icon library.
- * State derives from the real PushSubscription via useReminderNotifications;
- * the accessible name always reflects the CURRENT state, never optimistic.
+ * Sidebar & mobile drawer reminder-notifications toggle (manual ON/OFF control).
+ * Surfaces exact state: enabled, off, blocked, unsupported, pending, or expired.
  */
 
 import * as React from "react";
@@ -26,15 +21,21 @@ export function ReminderToggle({ className }: { className?: string | undefined }
   const enabled = state === "on";
   const blocked = state === "blocked";
   const unsupported = state === "unsupported";
+  const pending = state === "pending";
+  const expired = state === "expired";
   const loading = state === "loading";
 
   const label = enabled
     ? t("notifications.disableLabel")
-    : blocked
-      ? t("notifications.blockedLabel")
-      : unsupported
-        ? t("notifications.unsupportedLabel")
-        : t("notifications.enableLabel");
+    : pending
+      ? t("notifications.pendingLabel")
+      : blocked
+        ? t("notifications.blockedLabel")
+        : unsupported
+          ? t("notifications.unsupportedLabel")
+          : expired
+            ? t("notifications.expiredLabel")
+            : t("notifications.enableLabel");
 
   const statusKey =
     state === "on"
@@ -43,20 +44,17 @@ export function ReminderToggle({ className }: { className?: string | undefined }
         ? ("blocked" as const)
         : state === "unsupported"
           ? ("unsupported" as const)
-          : null;
+          : state === "expired"
+            ? ("expired" as const)
+            : state === "pending"
+              ? ("pending" as const)
+              : null;
 
   const handleClick = React.useCallback(
     async (event: React.MouseEvent) => {
-      // Never let the sidebar toggle ripple: stop propagation so surrounding
-      // sidebar handlers cannot misinterpret this click.
       event.stopPropagation();
-      if (busy || loading) return;
-      // Blocked/unsupported never call requestPermission() — explain instead.
-      // These toasts fire WITHOUT invoking toggle() at all.
+      if (busy || loading || pending) return;
       if (unsupported) {
-        // Touch-capable devices without PushManager are almost always
-        // iOS/iPadOS Safari tabs — explain the Home Screen install
-        // path instead of a dead-end "not supported" message.
         toast.error(
           unsupportedMessageKey() === "unsupportedInstallHint"
             ? t("notifications.unsupportedInstallHint")
@@ -72,22 +70,23 @@ export function ReminderToggle({ className }: { className?: string | undefined }
       try {
         outcome = await toggle();
       } catch {
-        toast.error(t("notifications.unsupported"));
+        toast.error(t("notifications.setupFailed"));
         return;
       }
-      // Both branches speak from the state that actually resulted, so the
-      // message can never contradict the icon the user is looking at. A
-      // failure whose net effect was still a transition (e.g. the browser
-      // unsubscribed but server cleanup failed) reports the new state rather
-      // than re-asserting the old one.
       if (outcome.state === "on") {
         if (outcome.ok) toast.success(t("notifications.enabled"));
-        else toast.error(t("notifications.unsupported"));
+        else toast.error(t("notifications.setupFailed"));
       } else if (outcome.state === "off") {
         if (outcome.ok) toast.success(t("notifications.disabled"));
-        else toast.error(t("notifications.unsupported"));
+        else if (outcome.reason === "disablePartial")
+          toast.error(t("notifications.disablePartial"));
+        else if (outcome.reason === "permissionDismissed")
+          toast.message(t("notifications.disabled"));
+        else toast.error(t("notifications.setupFailed"));
       } else if (outcome.state === "blocked") {
         toast.error(t("notifications.blocked"));
+      } else if (outcome.state === "expired") {
+        toast.error(t("notifications.expired"));
       } else {
         toast.error(
           unsupportedMessageKey() === "unsupportedInstallHint"
@@ -96,7 +95,7 @@ export function ReminderToggle({ className }: { className?: string | undefined }
         );
       }
     },
-    [busy, loading, unsupported, blocked, enabled, toggle, t],
+    [busy, loading, pending, unsupported, blocked, enabled, toggle, t],
   );
 
   const button = (
@@ -105,14 +104,16 @@ export function ReminderToggle({ className }: { className?: string | undefined }
       onClick={(event) => {
         void handleClick(event);
       }}
-      disabled={busy || loading}
+      disabled={busy || loading || pending}
       aria-label={label}
       aria-pressed={enabled}
       data-testid="reminder-toggle"
-      data-state={enabled ? "on" : blocked ? "blocked" : unsupported ? "unsupported" : "off"}
+      data-state={state}
       className={cn(
         HEADER_ICON_BUTTON,
         enabled && "bg-primary/15 text-primary hover:text-primary",
+        pending && "animate-pulse opacity-80",
+        expired && "border-amber-500/50 text-amber-400",
         blocked && "opacity-60",
         unsupported && "cursor-not-allowed opacity-40",
         className,

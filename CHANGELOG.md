@@ -2,6 +2,21 @@
 
 All notable HawkBucks changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.0-rc.3] - 2026-12-07
+
+Third **Release Candidate** for v2.0.0 (pre-release). Resolves critical Web Push delivery reliability, encryption, mission-window detection, Service Worker lifecycle caching, and activation UX defects.
+
+### Fixed
+
+- **RFC 8291 Web Push Encryption (`worker/push.js`):** Fixed inverted `(ikm, salt)` arguments in `encryptPushPayload()` PRK derivation (`hkdfSha256(sharedSecret, authSecret, keyInfo, 32)`) and removed legacy `Crypto-Key` header on `aes128gcm` push requests so browsers no longer silently drop delivered payloads.
+- **Mission Availability Window & UTC Rollover (`worker/index.js`):** Filtered expired (`availableUntil`) and not-yet-active (`availableFrom`/`validFrom`) alerts in `parseWorldInfo()` and added a 15-second `00:00 UTC` rollover stabilization wait inside `scheduled()`.
+- **Service Worker Lifecycle & Cache Headers (`frontend/public/sw.js`, `frontend/public/_headers`):** Updated `/sw.js` `Cache-Control` to `public, max-age=0, must-revalidate`, added `skipWaiting()`, `clients.claim()`, smart focus/navigate click handling, and `pushsubscriptionchange` auto-resubscription via `/api/push/resubscribe`.
+- **Activation Flow & State Accuracy (`frontend/src/lib/push-client.ts`, `reminders.ts`, UI):** Requested permission immediately within user click gesture with bounded timeout (`PERMISSION_PROMPT_TIMEOUT_MS`), verified backend status and VAPID key matching, rolled back orphan browser subscriptions on backend failure, synchronized language changes and in-tab controls, and eliminated misleading `"unsupported"` error toasts.
+
+### Added
+
+- **Durable D1 Push Pipeline (`0019_notification_pipeline.sql`):** Added `notification_jobs` and `notification_deliveries` tables plus subscription tracking columns, supporting idempotent multi-device dispatch, mid-day mission additions, bounded batching (`40` per cron tick), `Retry-After`/exponential backoff retries, `404`/`410`/7-day cleanup, `401`/`403` VAPID config protection, Worker Observability logs, and CMS Admin pipeline diagnostics (`getPushDiagnostics`).
+
 ## [2.0.0-rc.2] - 2026-10-15
 
 Second **Release Candidate** for v2.0.0 (pre-release). Builds on `v2.0.0-rc.1` with site-wide localization fallback, hero collection/detail/Quick View hardening, the heroes-route hydration fix, and Hero Codex presentation refinements. This is a **pre-release**: v1.2.0 remains the latest stable release, and the stable v2.0.0 has not been released yet.

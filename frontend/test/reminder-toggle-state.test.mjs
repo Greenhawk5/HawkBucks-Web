@@ -17,6 +17,7 @@ const server = {
   publicKeyResult: () => ({ publicKey: "BPUB" }),
   subscribeResult: () => ({ success: true }),
   unsubscribeResult: () => ({ success: true }),
+  statusResult: () => ({ success: true, registered: true, active: true, staleVapidKey: false }),
   calls: [],
 };
 
@@ -25,12 +26,16 @@ test.before(() => {
     namedExports: {
       loadPushPublicKey: async () => server.publicKeyResult(),
       subscribePush: async ({ data }) => {
-        server.calls.push(["subscribe", data.endpoint]);
+        server.calls.push(["subscribe", data.endpoint, data.language]);
         return server.subscribeResult();
       },
       unsubscribePush: async ({ data }) => {
         server.calls.push(["unsubscribe", data.endpoint]);
         return server.unsubscribeResult();
+      },
+      checkPushStatus: async ({ data }) => {
+        server.calls.push(["status", data.endpoint]);
+        return server.statusResult();
       },
     },
   });
@@ -40,6 +45,12 @@ test.beforeEach(() => {
   server.publicKeyResult = () => ({ publicKey: "BPUB" });
   server.subscribeResult = () => ({ success: true });
   server.unsubscribeResult = () => ({ success: true });
+  server.statusResult = () => ({
+    success: true,
+    registered: true,
+    active: true,
+    staleVapidKey: false,
+  });
   server.calls = [];
 });
 
@@ -339,4 +350,211 @@ test("unsupported browsers resolve as unsupported, never as a hang", async () =>
   const result = await m.enableReminderNotifications("en");
   assert.equal(result.ok, false);
   assert.equal(result.state, "unsupported");
+});
+
+test("backend registration failure rolls back newly created browser subscription and reports setupFailed", async () => {
+  const browser = installBrowser({ existingSubscription: false });
+  server.subscribeResult = () => ({ success: false });
+  const m = await load();
+
+  const result = await m.enableReminderNotifications("en");
+
+  assert.equal(result.ok, false);
+  assert.equal(result.state, "off");
+  assert.equal(result.reason, "setupFailed");
+  assert.equal(browser.optIn, "0");
+  assert.equal(
+    browser.subscription,
+    null,
+    "orphan newly created browser subscription must be rolled back",
+  );
+});
+
+test("expired or backend-deactivated subscription resolves as expired and re-enable repairs it", async () => {
+  const browser = installBrowser({ existingSubscription: true, optIn: true });
+  server.statusResult = () => ({
+    success: true,
+    registered: true,
+    active: false,
+    staleVapidKey: false,
+  });
+  const m = await load();
+
+  const resolved = await m.resolveReminderState({ verifyBackend: true });
+  assert.equal(resolved.state, "expired");
+  assert.equal(resolved.reason, "expired");
+
+  server.statusResult = () => ({
+    success: true,
+    registered: true,
+    active: true,
+    staleVapidKey: false,
+  });
+  const reEnabled = await m.enableReminderNotifications("es");
+  assert.equal(reEnabled.ok, true);
+  assert.equal(reEnabled.state, "on");
+  assert.equal(browser.optIn, "1");
+});
+
+test("changing language syncs active push subscription language cleanly", async () => {
+  installBrowser({ existingSubscription: true, optIn: true });
+  const m = await load();
+
+  const ok = await m.syncReminderSubscriptionLanguage("fr");
+  assert.equal(ok, true);
+  assert.ok(server.calls.some(([kind, , lang]) => kind === "subscribe" && lang === "fr"));
+});
+
+test("service worker executes push, notificationclick (focus/openWindow), and pushsubscriptionchange runtime flows", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const vm = await import("node:vm");
+  const swSource = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
+
+  const listeners = new Map();
+  const shownNotifications = [];
+  const openedWindows = [];
+  const fetchedCalls = [];
+  let focusedWindow = null;
+
+  const newSub = {
+    endpoint: "https://push.example/rotated-new",
+    expirationTime: 9999999999999,
+    toJSON() {
+      return {
+        endpoint: this.endpoint,
+        expirationTime: this.expirationTime,
+        keys: { p256dh: "NEW_P256", auth: "NEW_AUTH" },
+      };
+    },
+  };
+
+  const sandbox = {
+    URL,
+    TextEncoder,
+    TextDecoder,
+    atob: globalThis.atob,
+    btoa: globalThis.btoa,
+    Uint8Array,
+    Notification: { maxActions: 2 },
+    fetch: async (url, init) => {
+      fetchedCalls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ publicKey: "BPUB" }) };
+    },
+    self: {
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      skipWaiting: async () => undefined,
+      clients: {
+        claim: async () => undefined,
+        matchAll: async () => [],
+        openWindow: async (url) => {
+          openedWindows.push(url);
+          return { url };
+        },
+      },
+      registration: {
+        showNotification: async (title, opts) => {
+          shownNotifications.push({ title, opts });
+        },
+        pushManager: {
+          subscribe: async () => newSub,
+        },
+      },
+    },
+  };
+
+  vm.runInNewContext(swSource, sandbox);
+
+  // 1. Simulate incoming push event with dynamic mission payload while website is closed.
+  const pushWaits = [];
+  listeners.get("push")({
+    data: {
+      json: () => ({
+        title: "50 V-Bucks — Fight the Storm",
+        body: "Twine Peaks — PL 88 • View Mission",
+        cta: "View Mission",
+        url: "/es/vbucks-missions",
+        tag: "hawkbucks-missions-2026-12-08",
+      }),
+    },
+    waitUntil: (p) => pushWaits.push(p),
+  });
+  await Promise.all(pushWaits);
+  assert.equal(shownNotifications.length, 1);
+  assert.equal(shownNotifications[0].title, "50 V-Bucks — Fight the Storm");
+  assert.equal(shownNotifications[0].opts.actions[0].title, "View Mission");
+  assert.equal(shownNotifications[0].opts.data.url, "/es/vbucks-missions");
+
+  // 2. Simulate notificationclick when all tabs are closed -> openWindow('/es/vbucks-missions').
+  const clickWaits = [];
+  let closed = false;
+  listeners.get("notificationclick")({
+    notification: {
+      data: { url: "/es/vbucks-missions" },
+      close: () => {
+        closed = true;
+      },
+    },
+    waitUntil: (p) => clickWaits.push(p),
+  });
+  await Promise.all(clickWaits);
+  assert.equal(closed, true);
+  assert.deepEqual(openedWindows, ["/es/vbucks-missions"]);
+
+  // 3. Simulate notificationclick when a matching tab is already open -> focuses existing tab cleanly.
+  sandbox.self.clients.matchAll = async () => [
+    {
+      url: "https://hawkbucks.com/es/vbucks-missions",
+      focus: async () => {
+        focusedWindow = "focused-existing";
+        return focusedWindow;
+      },
+    },
+  ];
+  const focusWaits = [];
+  listeners.get("notificationclick")({
+    notification: { data: { url: "/es/vbucks-missions" }, close: () => {} },
+    waitUntil: (p) => focusWaits.push(p),
+  });
+  await Promise.all(focusWaits);
+  assert.equal(focusedWindow, "focused-existing");
+
+  // 4. Malicious protocol-relative click URL '//evil.example' is sanitized safely back to '/vbucks-missions'.
+  openedWindows.length = 0;
+  sandbox.self.clients.matchAll = async () => [];
+  const evilWaits = [];
+  listeners.get("notificationclick")({
+    notification: { data: { url: "//evil.example/phish" }, close: () => {} },
+    waitUntil: (p) => evilWaits.push(p),
+  });
+  await Promise.all(evilWaits);
+  assert.deepEqual(openedWindows, ["/vbucks-missions"]);
+
+  // 5. Simulate browser pushsubscriptionchange rotation -> re-subscribes & calls POST /api/push/resubscribe.
+  const subChangeWaits = [];
+  listeners.get("pushsubscriptionchange")({
+    oldSubscription: {
+      endpoint: "https://push.example/rotated-old",
+      options: { applicationServerKey: new Uint8Array(65).fill(4).buffer },
+    },
+    waitUntil: (p) => subChangeWaits.push(p),
+  });
+  await Promise.all(subChangeWaits);
+  const resubCall = fetchedCalls.find((c) => c.url === "/api/push/resubscribe");
+  assert.ok(resubCall, "SW must call /api/push/resubscribe on subscription rotation");
+  const resubBody = JSON.parse(resubCall.init.body);
+  assert.equal(resubBody.subscription.endpoint, "https://push.example/rotated-new");
+  assert.equal(resubBody.oldEndpoint, "https://push.example/rotated-old");
+});
+
+test("suppressed or hung Notification.requestPermission does not lock toggle in pending permanently", async () => {
+  installBrowser({ initialPermission: "default" });
+  globalThis.Notification.requestPermission = () => new Promise(() => {});
+  const m = await load();
+
+  const result = await m.enableReminderNotifications("en", { permissionTimeoutMs: 50 });
+  assert.equal(result.ok, false);
+  assert.equal(result.state, "off");
+  assert.equal(result.reason, "permissionDismissed");
 });

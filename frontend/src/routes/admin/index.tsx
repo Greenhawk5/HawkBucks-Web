@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { ArrowRight, BellRing, FileText, Package, Swords, Upload, Users } from "lucide-react";
 
@@ -7,9 +7,11 @@ import { BRAND_NAME } from "@/lib/site";
 import {
   adminLogin,
   getAdminSession,
+  getPushDiagnostics,
   getTurnstileSiteKey,
   sendTestPush,
   type AdminTestPushResult,
+  type PushDiagnosticsSummary,
 } from "@/lib/cms/admin.loader";
 import {
   getOverviewCounts,
@@ -587,7 +589,20 @@ function NotificationTestCard() {
   const reminders = useReminderNotifications();
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<AdminTestPushResult | null>(null);
+  const [diagnostics, setDiagnostics] = useState<PushDiagnosticsSummary | null>(null);
   const subscribed = reminders.state === "on" && reminders.endpoint !== null;
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPushDiagnostics()
+      .then((data) => {
+        if (!cancelled) setDiagnostics(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleTestPush() {
     if (pending || !reminders.endpoint) return;
@@ -596,10 +611,10 @@ function NotificationTestCard() {
     try {
       const outcome = await sendTestPush({ data: { endpoint: reminders.endpoint } });
       setResult(outcome);
+      void getPushDiagnostics()
+        .then((data) => setDiagnostics(data))
+        .catch(() => undefined);
     } catch (error) {
-      // Server-function rejections (401/403 from the CMS admin gate,
-      // transport failures) surface as thrown errors. Messages are
-      // generic and secret-free by design.
       setResult({
         success: false,
         delivered: false,
@@ -615,19 +630,65 @@ function NotificationTestCard() {
     <CmsCard title="Notification delivery test">
       <p className="mb-3 text-sm leading-relaxed opacity-80">
         Sends a fixed test notification to this device&apos;s registered push subscription through
-        the same VAPID delivery path as the daily WebBox notification. It never counts toward or
-        modifies the once-per-day notification.
+        the same VAPID delivery path as the scheduled mission notification. It never counts toward
+        or modifies daily mission notifications.
       </p>
+      {diagnostics ? (
+        <dl className="mb-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-b pb-3 text-xs cc-hairline sm:grid-cols-4">
+          <div>
+            <dt className="opacity-65">VAPID Keypair</dt>
+            <dd className="font-semibold">
+              {diagnostics.vapidKeyMatch ? "Verified" : diagnostics.vapidReason || "Misconfigured"}
+            </dd>
+          </div>
+          <div>
+            <dt className="opacity-65">Active Subs</dt>
+            <dd className="font-semibold tabular-nums">
+              {diagnostics.subscriptions.active} ({diagnostics.subscriptions.failingActive} failing)
+            </dd>
+          </div>
+          <div>
+            <dt className="opacity-65">Queued / Retry</dt>
+            <dd className="font-semibold tabular-nums">{diagnostics.deliveries.pendingOrRetry}</dd>
+          </div>
+          <div>
+            <dt className="opacity-65">Pipeline</dt>
+            <dd className="font-semibold">
+              {diagnostics.pipelineMigrated ? "D1 Jobs Ready" : "Legacy Fallback"}
+            </dd>
+          </div>
+        </dl>
+      ) : null}
       <div className="mb-3 flex items-center justify-between gap-2 border-b py-1.5 cc-hairline">
         <dt className="text-sm opacity-70">This device&apos;s subscription</dt>
         <dd className="text-sm font-semibold tabular-nums">
           {reminders.state === "loading"
             ? "Checking…"
-            : subscribed
-              ? "Registered"
-              : "Not registered"}
+            : reminders.state === "expired"
+              ? "Expired / Re-enable needed"
+              : subscribed
+                ? "Registered"
+                : "Not registered"}
         </dd>
       </div>
+      {diagnostics?.recentJobs && diagnostics.recentJobs.length > 0 ? (
+        <div className="mb-3 rounded-lg border px-3 py-2 text-xs cc-hairline">
+          <div className="mb-1 font-semibold opacity-75">Recent Notification Jobs</div>
+          <ul className="space-y-1">
+            {diagnostics.recentJobs.slice(0, 3).map((job) => (
+              <li key={job.id} className="flex items-center justify-between gap-2 tabular-nums">
+                <span>
+                  {job.mission_date_utc} ({job.mission_count}m / {job.total_vbucks} V-Bucks)
+                </span>
+                <span className="opacity-80">
+                  {job.status}: {job.sent_count}/{job.target_count} sent
+                  {job.failed_count > 0 ? `, ${job.failed_count} fail` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {!subscribed && reminders.state !== "loading" ? (
         <p className="mb-3 text-xs leading-relaxed opacity-70">
           Enable notifications on this device first (sidebar bell icon), then send the test push.

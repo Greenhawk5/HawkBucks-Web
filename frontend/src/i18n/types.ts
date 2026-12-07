@@ -370,6 +370,13 @@ export interface TranslationDictionary {
     blocked: string;
     unsupported: string;
     unsupportedInstallHint: string;
+    pending: string;
+    pendingLabel: string;
+    expired: string;
+    expiredLabel: string;
+    setupFailed: string;
+    disablePartial: string;
+    viewMissionCta: string;
     enableLabel: string;
     disableLabel: string;
     blockedLabel: string;

@@ -1,15 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 
 /**
- * Phase 8 — push subscription server functions.
+ * Push subscription server functions.
  * Browser -> server function -> HAWKBUCKS_API Service Binding -> Worker.
  * VAPID private material never enters this file or the client bundle.
- *
- * NOTE: POST server functions with an `inputValidator` hit a TanStack Start
- * type quirk in this repo's version (see tsc error before this change), so
- * the subscription payloads travel as explicit handler arguments instead.
- * The boundary is unchanged: the browser still calls these server functions
- * (same-origin RPC), the server still forwards to the Worker binding.
  */
 export const loadPushPublicKey = createServerFn({ method: "GET" }).handler(async () => {
   const { fetchPushPublicKeyServer } = await import("./push.server");
@@ -21,6 +15,8 @@ export interface PushSubscribeInput {
   p256dh: string;
   auth: string;
   language?: string;
+  timezone?: string | null;
+  expirationTime?: number | null;
 }
 
 export const subscribePush = createServerFn({ method: "POST" })
@@ -35,4 +31,11 @@ export const unsubscribePush = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { unsubscribePushServer } = await import("./push.server");
     return unsubscribePushServer(data);
+  });
+
+export const checkPushStatus = createServerFn({ method: "POST" })
+  .validator((input: { endpoint: string }) => input)
+  .handler(async ({ data }) => {
+    const { checkPushStatusServer } = await import("./push.server");
+    return checkPushStatusServer(data);
   });

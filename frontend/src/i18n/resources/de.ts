@@ -396,6 +396,16 @@ export const de: TranslationDictionary = {
     unsupported: "Die Benachrichtigungseinrichtung wird in diesem Browser nicht unterstützt.",
     unsupportedInstallHint:
       "Benachrichtigungen funktionieren, wenn HawkBucks als Web-App auf dem Startbildschirm installiert ist. Tippen Sie in Safari auf Teilen, dann auf Zum Startbildschirm, und aktivieren Sie Benachrichtigungen erneut.",
+    pending: "Benachrichtigungen werden aktiviert…",
+    pendingLabel: "Benachrichtigungseinrichtung läuft",
+    expired:
+      "Dein Benachrichtigungs-Abo ist abgelaufen oder wurde zurückgesetzt. Aktiviere es erneut.",
+    expiredLabel: "Benachrichtigungs-Abo abgelaufen — erneut aktivieren",
+    setupFailed:
+      "Die Benachrichtigungseinrichtung konnte nicht abgeschlossen werden. Prüfe deine Verbindung.",
+    disablePartial:
+      "Auf diesem Gerät deaktiviert, aber Server-Bereinigung konnte nicht bestätigt werden.",
+    viewMissionCta: "Mission ansehen",
     enableLabel: "Erinnerungsbenachrichtigungen aktivieren",
     disableLabel: "Erinnerungsbenachrichtigungen deaktivieren",
     blockedLabel: "Erinnerungsbenachrichtigungen sind blockiert",

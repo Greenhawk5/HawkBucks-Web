@@ -905,7 +905,7 @@ HawkBucks has evolved beyond a simple mission viewer.
 
 ### Release candidate
 
-**v2.0.0-rc.2 — the second Release Candidate for v2.0.0 (pre-release).** This is not a stable release, and the stable v2.0.0 has not been released yet. It builds on rc.1 with site-wide localization fallback, hero collection/detail/Quick View hardening, the heroes hydration fix, and Hero Codex presentation refinements:
+**v2.0.0-rc.3 — the third Release Candidate for v2.0.0 (pre-release).** This is not a stable release, and the stable v2.0.0 has not been released yet. It builds on rc.2 with the Web Push RFC 8291 encryption fix, durable D1 job/delivery tracking (`notification_jobs`/`notification_deliveries`), Service Worker lifecycle hardening, and end-to-end activation state synchronization:
 
 - CMS content platform on Cloudflare D1 + R2 (heroes, loadouts, schematics, guides) with a D1-backed admin and audit log.
 - Public content routes (`/heroes`, `/loadouts`, `/schematics`, `/guides`) alongside the `/vbucks-missions` tracker and `/missions-guide`.

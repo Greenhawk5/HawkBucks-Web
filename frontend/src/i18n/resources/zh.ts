@@ -371,6 +371,13 @@ export const zh: TranslationDictionary = {
     unsupported: "此浏览器不支持通知设置。",
     unsupportedInstallHint:
       "当 HawkBucks 安装为主屏幕网络应用后即可接收通知。在 Safari 中点按“共享”，然后点按“添加到主屏幕”，并重新开启通知。",
+    pending: "正在开启通知…",
+    pendingLabel: "正在配置通知",
+    expired: "您的通知订阅已过期或被重置。请重新启用通知以继续接收提醒。",
+    expiredLabel: "通知订阅已过期 — 请重新启用",
+    setupFailed: "无法完成通知设置。请检查网络连接后重试。",
+    disablePartial: "已在此设备关闭通知，但未能确认服务器端清理。",
+    viewMissionCta: "查看任务",
     enableLabel: "启用提醒通知",
     disableLabel: "关闭提醒通知",
     blockedLabel: "提醒通知已被屏蔽",

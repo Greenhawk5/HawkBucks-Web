@@ -385,10 +385,10 @@ test("csp: the Worker entry generates a nonce and applies the policy", async () 
     /applyContentSecurityPolicy\(\s*applyDocumentCachePolicy\(applySecurityHeaders\(response\)\),\s*cspNonce,?\s*\)/,
   );
   assert.match(source, /applyDocumentCachePolicy/);
-  // Every response path must go through the hardened funnel. Five call sites
-  // (the arrow-function definition is not a call): the www redirect, the
-  // pages.dev redirect, the sitemap, SSR, and the 500 page.
-  assert.equal((source.match(/\bharden\(/g) ?? []).length, 5);
+  // Every response path must go through the hardened funnel. Six call sites:
+  // the www redirect, the pages.dev redirect, the sitemap, the SW push proxy,
+  // SSR, and the 500 page.
+  assert.equal((source.match(/\bharden\(/g) ?? []).length, 6);
   // The AsyncLocalStorage installer must be imported AND called explicitly: a
   // bare side-effect import is tree-shaken by the bundler, which silently left
   // the nonce undefined while the header still advertised one.

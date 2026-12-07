@@ -388,13 +388,22 @@ export const en: TranslationDictionary = {
   notifications: {
     pushTitle: "V-Bucks missions are available!",
     pushBody: "Check them out.",
-    enabled: "Notifications are on. HawkBucks will remind you to check the daily missions.",
+    enabled: "Notifications are on. HawkBucks will notify you when new missions become available.",
     disabled: "Notifications are off.",
     blocked:
       "Browser notifications are blocked. You can re-enable them in your browser site settings.",
     unsupported: "Notification setup is not supported in this browser.",
     unsupportedInstallHint:
       "Notifications are supported when HawkBucks is installed as a Home Screen web app. In Safari, tap Share, then Add to Home Screen, and enable notifications again.",
+    pending: "Enabling notifications…",
+    pendingLabel: "Notification setup in progress",
+    expired:
+      "Your notification subscription expired or was reset. Enable notifications again to keep receiving alerts.",
+    expiredLabel: "Notification subscription expired — enable again",
+    setupFailed: "Could not complete notification setup. Check your connection and try again.",
+    disablePartial:
+      "Notifications disabled on this device, but server cleanup could not be confirmed.",
+    viewMissionCta: "View Mission",
     enableLabel: "Enable reminder notifications",
     disableLabel: "Disable reminder notifications",
     blockedLabel: "Reminder notifications are blocked",

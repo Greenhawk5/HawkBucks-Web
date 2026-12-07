@@ -288,6 +288,27 @@ export const sendTestPush = createServerFn({ method: "POST" })
     return sendTestPushServer({ endpoint: data.endpoint });
   });
 
+export type { PushDiagnosticsSummary } from "@/services/push.server";
+
+/**
+ * Admin-only push pipeline diagnostics (GET reader — secret-free counts,
+ * VAPID keypair match verdict, and recent daily jobs).
+ */
+export const getPushDiagnostics = createServerFn({ method: "GET" }).handler(
+  async (): Promise<import("@/services/push.server").PushDiagnosticsSummary | null> => {
+    const { resolveRequestCmsDb } = await import("./db.server");
+    const { resolveRequestSession, hasCapability, CmsAuthError } = await import("./auth.server");
+    const { db } = await resolveRequestCmsDb();
+    const session = await resolveRequestSession(db);
+    if (!session) throw new CmsAuthError(401, "Authentication required.");
+    if (!hasCapability(session.user.role, "cms.admin")) {
+      throw new CmsAuthError(403, "Forbidden: admin role required.");
+    }
+    const { fetchPushDiagnosticsServer } = await import("@/services/push.server");
+    return fetchPushDiagnosticsServer();
+  },
+);
+
 export interface AdminMediaListInput {
   status?: string;
   /** Case-insensitive substring search over filename / alt text / title /

@@ -220,7 +220,8 @@ test("migration 0018 adds exactly the override column, additive only", async () 
   assert.match(alters[0], /ALTER TABLE hero_records ADD COLUMN last_updated_override TEXT/);
   assert.equal(/DROP|DELETE FROM|TRUNCATE/i.test(sql.replace(/--.*$/gm, "")), false);
   const names = (await readdir(migrationsDir)).filter((n) => n.endsWith(".sql")).sort();
-  assert.equal(names.at(-1), "0018_hero_last_updated_override.sql");
+  assert.equal(names.at(-1), "0019_notification_pipeline.sql");
+  assert.ok(names.includes("0018_hero_last_updated_override.sql"));
 });
 
 test("lastUpdated + summaryEmpty labels exist in every locale", async () => {

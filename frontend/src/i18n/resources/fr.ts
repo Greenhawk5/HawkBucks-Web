@@ -401,6 +401,16 @@ export const fr: TranslationDictionary = {
     unsupported: "La configuration des notifications n’est pas prise en charge dans ce navigateur.",
     unsupportedInstallHint:
       "Les notifications fonctionnent lorsque HawkBucks est installé comme application d’écran d’accueil. Dans Safari, touchez Partager, puis Ajouter à l’écran d’accueil, et réactivez les notifications.",
+    pending: "Activation des notifications…",
+    pendingLabel: "Configuration des notifications en cours",
+    expired:
+      "Votre abonnement aux notifications a expiré ou été réinitialisé. Réactivez les notifications.",
+    expiredLabel: "Abonnement expiré — réactiver",
+    setupFailed:
+      "Impossible de finaliser la configuration des notifications. Vérifiez votre connexion.",
+    disablePartial:
+      "Notifications désactivées sur cet appareil, mais la confirmation serveur a échoué.",
+    viewMissionCta: "Voir la mission",
     enableLabel: "Activer les notifications de rappel",
     disableLabel: "Désactiver les notifications de rappel",
     blockedLabel: "Notifications de rappel bloquées",

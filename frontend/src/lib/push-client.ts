@@ -1,11 +1,11 @@
 /**
- * Phase 8 — Web Push client helpers (browser-only, SSR-safe by guards).
+ * Web Push client helpers (browser-only, SSR-safe by guards).
  *
  * No module-scope browser access. Every function returns early when the
  * required API is unavailable. Permission is requested ONLY from an explicit
- * user gesture (WelcomeDialog Enable Reminders / sidebar ReminderToggle).
- * VAPID public key is fetched through the TanStack Start server-function
- * boundary (never hardcoded).
+ * user gesture (WelcomeDialog Enable Reminders / sidebar ReminderToggle) and
+ * immediately on click when Notification.permission === "default".
+ * VAPID public key is fetched through the server-function boundary.
  */
 
 import { parseLanguage } from "@/lib/preferences";
@@ -21,16 +21,6 @@ export function isPushSupported(): boolean {
   }
 }
 
-/**
- * Touch-capability detection for the unsupported-notification
- * explanation. NOT browser detection: on iOS/iPadOS the Push API
- * exists only in web apps installed to the Home Screen, so a
- * touch-capable device whose browser lacks PushManager is almost
- * certainly a Safari tab that would work after installation.
- * A touchscreen laptop still exposes PushManager (Chromium/Edge),
- * so this hint only ever surfaces where push is genuinely
- * unavailable AND the device is touch-capable.
- */
 export function isTouchDevice(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -42,16 +32,16 @@ export function isTouchDevice(): boolean {
   }
 }
 
-/**
- * Settle `promise` within `ms`. Returns `{ timedOut: true }` when the bound
- * elapses (or the promise rejects), and `{ timedOut: false, value }` otherwise.
- *
- * The timeout is reported explicitly rather than collapsed into `null` so
- * callers can tell "the answer is nothing" apart from "there is no answer yet".
- * A `null` return cannot express that difference, and the reminder flow has to
- * act on it: a registration lookup that timed out must never be read as
- * "no subscription exists".
- */
+export function getBrowserTimezone(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof tz === "string" && tz.trim() ? tz.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -76,24 +66,8 @@ export const SERVICE_WORKER_TIMEOUT_MS = 5000;
 export type PushRegistrationLookup =
   | { kind: "found"; registration: ServiceWorkerRegistration }
   | { kind: "absent" }
-  /** Bounded wait elapsed or the lookup threw — existence is unknowable. */
   | { kind: "failed" };
 
-/**
- * Bounded service-worker registration lookup — the ONE way the reminder flow
- * reaches a registration.
- *
- * `navigator.serviceWorker.ready` resolves only once a registration exists AND
- * an active worker controls the page, so on a first visit it never settles and
- * would strand the toggle in `loading` (permanently disabled). Even
- * `getRegistration()` cannot be awaited bare: if the lookup itself never
- * settles the caller's `await` never returns, the hook stays `busy`, and the
- * control is left disabled with no way to click again.
- *
- * "absent" and "failed" are kept distinct on purpose: absence is a definite
- * answer callers may act on, whereas a failed lookup must never be mistaken
- * for "there is nothing to unsubscribe".
- */
 export async function resolvePushRegistration(): Promise<PushRegistrationLookup> {
   if (typeof window === "undefined" || !isPushSupported()) return { kind: "absent" };
   try {
@@ -117,37 +91,149 @@ function base64UrlToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+function bufferMatchesPublicKey(
+  appServerKey: ArrayBuffer | ArrayBufferView | null | undefined,
+  publicKey: string,
+): boolean {
+  if (!appServerKey || !publicKey) return true;
+  try {
+    const actual =
+      appServerKey instanceof ArrayBuffer
+        ? new Uint8Array(appServerKey)
+        : new Uint8Array(appServerKey.buffer, appServerKey.byteOffset, appServerKey.byteLength);
+    const expected = base64UrlToUint8Array(publicKey);
+    if (actual.length !== expected.length) return false;
+    for (let i = 0; i < actual.length; i += 1) {
+      if (actual[i] !== expected[i]) return false;
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function isSubscriptionExpired(
+  subscription: { expirationTime?: number | null } | null | undefined,
+  nowMs = Date.now(),
+): boolean {
+  const exp = subscription?.expirationTime;
+  return typeof exp === "number" && Number.isFinite(exp) && exp > 0 && exp <= nowMs + 60_000;
+}
+
 export async function getPushPermission(): Promise<NotificationPermission | "unsupported"> {
   if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
   return Notification.permission;
 }
 
+export interface BrowserSubscriptionSnapshot {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  expirationTime: number | null;
+  applicationServerKey: ArrayBuffer | ArrayBufferView | null;
+  expired: boolean;
+  matchesPublicKey: (publicKey: string) => boolean;
+}
+
+export async function getExistingPushSubscription(): Promise<BrowserSubscriptionSnapshot | null> {
+  if (!isPushSupported()) return null;
+  try {
+    const lookup = await resolvePushRegistration();
+    if (lookup.kind !== "found") return null;
+    const subLookup = await withTimeout(
+      lookup.registration.pushManager.getSubscription(),
+      SERVICE_WORKER_TIMEOUT_MS,
+    );
+    if (subLookup.timedOut || !subLookup.value) return null;
+    const sub = subLookup.value;
+    const json = sub.toJSON();
+    const keys = json.keys as Record<string, string | undefined> | undefined;
+    const p256dh = keys?.["p256dh"];
+    const auth = keys?.["auth"];
+    if (!json.endpoint || !p256dh || !auth) return null;
+    const expirationTime =
+      typeof sub.expirationTime === "number" && Number.isFinite(sub.expirationTime)
+        ? sub.expirationTime
+        : typeof json.expirationTime === "number" && Number.isFinite(json.expirationTime)
+          ? json.expirationTime
+          : null;
+    const appKey = sub.options?.applicationServerKey ?? null;
+    return {
+      endpoint: json.endpoint,
+      p256dh,
+      auth,
+      expirationTime,
+      applicationServerKey: appKey,
+      expired: isSubscriptionExpired({ expirationTime }),
+      matchesPublicKey: (publicKey: string) => bufferMatchesPublicKey(appKey, publicKey),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface SubscribePushResult {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  expirationTime: number | null;
+  timezone: string | null;
+  newlyCreated: boolean;
+  rollback: () => Promise<void>;
+}
+
 export async function subscribeForPush(options: {
   publicKey: string;
   language: string;
-}): Promise<{ endpoint: string; p256dh: string; auth: string } | null> {
+}): Promise<SubscribePushResult | null> {
   if (!isPushSupported()) return null;
-  // `navigator.serviceWorker.ready` resolves for us HERE because enablement
-  // just registered /sw.js above; still guard with a timeout so a missing
-  // worker can never hang the click forever.
+
+  // Request permission synchronously relative to click handler before awaiting SW/network work.
+  let permission = Notification.permission;
+  if (permission === "default") {
+    permission = await Notification.requestPermission();
+  }
+  if (permission !== "granted") return null;
+
   const ready = await withTimeout(navigator.serviceWorker.ready, SERVICE_WORKER_TIMEOUT_MS);
   if (ready.timedOut) return null;
   const registration = ready.value;
+
   const existingLookup = await withTimeout(
     registration.pushManager.getSubscription(),
     SERVICE_WORKER_TIMEOUT_MS,
   );
+  const timezone = getBrowserTimezone();
+
   if (!existingLookup.timedOut && existingLookup.value) {
-    const json = existingLookup.value.toJSON();
+    const existing = existingLookup.value;
+    const json = existing.toJSON();
     const keys = json.keys as Record<string, string | undefined> | undefined;
     const p256dh = keys?.["p256dh"];
     const auth = keys?.["auth"];
-    if (json.endpoint && p256dh && auth) {
-      return { endpoint: json.endpoint, p256dh, auth };
+    const expired = isSubscriptionExpired(existing);
+    const keyMatches = bufferMatchesPublicKey(
+      existing.options?.applicationServerKey,
+      options.publicKey,
+    );
+
+    if (!expired && keyMatches && json.endpoint && p256dh && auth) {
+      return {
+        endpoint: json.endpoint,
+        p256dh,
+        auth,
+        expirationTime:
+          typeof existing.expirationTime === "number" ? existing.expirationTime : null,
+        timezone,
+        newlyCreated: false,
+        rollback: async () => undefined,
+      };
     }
+
+    // Expired or bound to rotated VAPID key: clear stale browser subscription before creating fresh one.
+    await existing.unsubscribe().catch(() => false);
   }
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return null;
+
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: base64UrlToUint8Array(options.publicKey).buffer as ArrayBuffer,
@@ -159,23 +245,30 @@ export async function subscribeForPush(options: {
   if (!json.endpoint || !p256dh || !auth) return null;
   void parseLanguage;
   void options.language;
-  return { endpoint: json.endpoint, p256dh, auth };
+  return {
+    endpoint: json.endpoint,
+    p256dh,
+    auth,
+    expirationTime:
+      typeof subscription.expirationTime === "number" ? subscription.expirationTime : null,
+    timezone,
+    newlyCreated: true,
+    rollback: async () => {
+      await subscription.unsubscribe().catch(() => false);
+    },
+  };
 }
 
 export async function unsubscribeFromPush(): Promise<boolean> {
   if (!isPushSupported()) return true;
   try {
     const lookup = await resolvePushRegistration();
-    // A failed lookup must not be reported as a successful unsubscribe: the
-    // caller would then clear local opt-in while a live subscription may still
-    // be receiving pushes.
     if (lookup.kind === "failed") return false;
     if (lookup.kind === "absent") return true;
     const existing = await withTimeout(
       lookup.registration.pushManager.getSubscription(),
       SERVICE_WORKER_TIMEOUT_MS,
     );
-    // A timed-out subscription read is again unknown, not "nothing there".
     if (existing.timedOut) return false;
     if (!existing.value) return true;
     return await existing.value.unsubscribe();

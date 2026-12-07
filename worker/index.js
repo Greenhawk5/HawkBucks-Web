@@ -5,7 +5,10 @@ import {
   handlePushUnsubscribe,
   handlePushPublicKey,
   handlePushTest,
+  handlePushStatus,
+  handlePushDiagnostics,
   runPushFanout,
+  verifyVapidKeyPair,
 } from './push.js';
 
 const TOKEN_URL =
@@ -458,15 +461,32 @@ async function fetchMissionData(env) {
     );
   }
 
-  return parseWorldInfo(worldData, lang);
+  return parseWorldInfo(worldData, lang, { nowMs: Date.now() });
+}
+
+function isMissionAlertActiveAt(alert, nowMs) {
+  if (!alert || !Number.isFinite(nowMs)) return true;
+  const startRaw = alert.availableFrom ?? alert.validFrom;
+  if (typeof startRaw === 'string' && startRaw.trim()) {
+    const startMs = Date.parse(startRaw);
+    if (!Number.isNaN(startMs) && nowMs < startMs) return false;
+  }
+  const endRaw = alert.availableUntil ?? alert.validUntil;
+  if (typeof endRaw === 'string' && endRaw.trim()) {
+    const endMs = Date.parse(endRaw);
+    if (!Number.isNaN(endMs) && nowMs >= endMs) return false;
+  }
+  return true;
 }
 
 // Parses Epic World Info into the mission object consumed by the API and the
 // frontend. Pure: no network access and no env, so tests can exercise the
 // exact production parsing path against representative world-info structures.
-function parseWorldInfo(worldData, lang = DEFAULT_LANGUAGE) {
+function parseWorldInfo(worldData, lang = DEFAULT_LANGUAGE, options = {}) {
   const results = [];
   const resultKeys = new Set();
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+  const enforceWindow = options.ignoreExpiration !== true;
 
   const theatersById = new Map(
     (Array.isArray(worldData?.theaters) ? worldData.theaters : [])
@@ -499,6 +519,9 @@ function parseWorldInfo(worldData, lang = DEFAULT_LANGUAGE) {
         !availableAlert ||
         typeof availableAlert.tileIndex !== 'number'
       ) {
+        continue;
+      }
+      if (enforceWindow && !isMissionAlertActiveAt(availableAlert, nowMs)) {
         continue;
       }
 
@@ -558,6 +581,12 @@ function parseWorldInfo(worldData, lang = DEFAULT_LANGUAGE) {
         if (!resultKeys.has(resultKey)) {
           results.push({
             id: resultKey,
+            ...(typeof availableAlert.missionAlertGuid === 'string' && availableAlert.missionAlertGuid
+              ? { alertGuid: availableAlert.missionAlertGuid }
+              : {}),
+            ...(typeof availableAlert.availableUntil === 'string' && availableAlert.availableUntil
+              ? { availableUntil: availableAlert.availableUntil }
+              : {}),
             reward: quantity,
             area,
             mission: 'Unknown Mission',
@@ -597,6 +626,12 @@ function parseWorldInfo(worldData, lang = DEFAULT_LANGUAGE) {
 
         results.push({
           id: resultKey,
+          ...(typeof availableAlert.missionAlertGuid === 'string' && availableAlert.missionAlertGuid
+            ? { alertGuid: availableAlert.missionAlertGuid }
+            : {}),
+          ...(typeof availableAlert.availableUntil === 'string' && availableAlert.availableUntil
+            ? { availableUntil: availableAlert.availableUntil }
+            : {}),
           reward: quantity,
           area,
           mission: missionName,
@@ -1116,6 +1151,24 @@ export default {
       return json(result.data, result.status);
     }
 
+    if (
+      request.method === 'POST' &&
+      url.pathname === '/api/push/status'
+    ) {
+      const result = await handlePushStatus(request, env);
+      return json(result.data, result.status);
+    }
+
+    // Admin-only push diagnostics summary (internal-only via Service Binding,
+    // gated behind CMS admin session in frontend admin loader).
+    if (
+      request.method === 'GET' &&
+      url.pathname === '/api/push/diagnostics'
+    ) {
+      const result = await handlePushDiagnostics(env);
+      return json(result.data, result.status);
+    }
+
     // Admin-only diagnostic test push. This Worker is internal-only
     // (workers_dev = false), so the route is reachable exclusively
     // through the HAWKBUCKS_API Service Binding — and the frontend
@@ -1137,19 +1190,12 @@ export default {
       // Phase 23 — the health endpoint is the ONLY readiness signal the repo
       // can expose for a deployment smoke test (the Worker is internal-only,
       // so it is reached through the Service Binding, never from a browser).
-      // It used to return `status: 'ok'` unconditionally, which reported a
-      // healthy deployment even with every binding missing — a green check
-      // that proved nothing.
-      //
-      // `status` keeps its original 'ok' value ONLY when the mission-serving
-      // dependency (KV) is present, so existing consumers are unchanged in the
-      // healthy case. `degraded` is reported with HTTP 200 so an existing
-      // smoke test that only asserts reachability does not start failing; the
-      // new `checks` object is what a real deployment verification reads.
+      const vapidCheck = await verifyVapidKeyPair(env);
       const checks = {
         kv: Boolean(env.HAWKBUCKS_CACHE),
         db: Boolean(env.DB),
-        push: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK)
+        push: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_JWK && vapidCheck.valid),
+        vapidKeyMatch: vapidCheck.valid
       };
       const healthy = checks.kv;
 
@@ -1174,12 +1220,26 @@ export default {
   },
 
   async scheduled(controller, env, ctx) {
-    const dateString = utcDateString();
+    // When running in the first 15s of the 00:00 UTC daily reset, wait briefly inside
+    // waitUntil so Epic's world/info CDN finishes rotating yesterday's expired alerts.
+    const now = new Date();
+    const isUtcMidnightBoundary =
+      now.getUTCHours() === 0 && now.getUTCMinutes() === 0 && now.getUTCSeconds() < 15;
+    const rolloverDelay =
+      isUtcMidnightBoundary && env.SKIP_ROLLOVER_WAIT !== '1'
+        ? (typeof scheduler !== 'undefined' && typeof scheduler.wait === 'function'
+            ? scheduler.wait(15000)
+            : new Promise((resolve) => setTimeout(resolve, 15000)))
+        : Promise.resolve();
+
+    const dateStringAtStart = utcDateString(now);
 
     // Initialization and quote generation must not depend on Epic's mission
     // request succeeding. A transient upstream failure must not leave D1 empty.
     ctx.waitUntil((async () => {
       try {
+        await rolloverDelay;
+        const dateString = utcDateString();
         await migrateLegacyKvRecords(env, dateString);
         await seedReferenceHistory(env, dateString);
         console.log(`D1 history initialization checked for ${dateString}`);
@@ -1190,6 +1250,8 @@ export default {
 
     ctx.waitUntil((async () => {
       try {
+        await rolloverDelay;
+        const dateString = utcDateString();
         const quote = await ensureDailyQuote(env, dateString);
         if (quote?.quote) {
           setCachedWorkerValue(quoteCache, `quote:${dateString}`, {
@@ -1204,14 +1266,11 @@ export default {
       }
     })());
 
-    // Phase 8: sequential refresh-then-fanout in ONE waitUntil (30-minute
-    // cadence unchanged) so fanout can never decide from a stale cache. The
-    // refreshed payload is handed directly to runPushFanout; when refresh
-    // fails we fall back to the KV cache, where runPushFanout's lastUpdated
-    // freshness guard skips stale previous-day data instead of claiming
-    // today's slot. Once-per-UTC-day is enforced inside runPushFanout via
-    // the conditional claimPushSlot() UPDATE; the body uses the same date.
+    // Sequential refresh-then-fanout after rollover stabilization so fanout never uses
+    // yesterday's expiring alerts or stale KV cache.
     ctx.waitUntil((async () => {
+      await rolloverDelay;
+      const dateString = utcDateString() || dateStringAtStart;
       let refreshed = null;
       try {
         const data = await fetchMissionData(env);
@@ -1230,9 +1289,6 @@ export default {
         const summary = refreshed
           ? await runPushFanout(env, async () => refreshed, dateString, { missions: refreshed })
           : await runPushFanout(env, () => getCachedMissionData(env), dateString);
-        // RC1/RC2 observability: transientFailures MUST be visible in
-        // the cron summary — a silently failing send used to look
-        // identical to "nothing to send".
         console.log(`Push fanout for ${dateString}: ${summary.sent} sent, ${summary.skipped} skipped, ${summary.deactivated} deactivated, ${summary.transientFailures} transient failure(s)`);
       } catch (error) {
         console.error('Push fanout failed:', error instanceof Error ? error.message : 'unknown error');

@@ -425,22 +425,44 @@ test("permanent failure deactivates; transient failure records without deactivat
   assert.equal(push.isTransientPushFailure(410), false);
 });
 
-test("payload is generic, localized, and CTA preserves locale", () => {
+test("payload supports fallback and dynamic mission-enriched localized content with CTA and direct route", () => {
   const de = JSON.parse(
     new TextDecoder().decode(push.buildPushPayload({ language: "de" }, "2026-09-24")),
   );
-  assert.equal(de.url, "/de/");
-  assert.ok(!JSON.stringify(de).includes("Thunder Route"));
+  assert.equal(de.url, "/de/vbucks-missions");
+  assert.equal(de.cta, "Mission ansehen");
   const en = JSON.parse(
     new TextDecoder().decode(push.buildPushPayload({ language: "en" }, "2026-09-24")),
   );
-  assert.equal(en.url, "/");
+  assert.equal(en.url, "/vbucks-missions");
   assert.equal(en.title, "V-Bucks missions are available!");
   assert.equal(en.body, "Check them out.");
+  assert.equal(en.cta, "View Mission");
+  const singleMission = JSON.parse(
+    new TextDecoder().decode(
+      push.buildPushPayload({ language: "en" }, "2026-09-24", {
+        missions: [
+          {
+            reward: 50,
+            mission: "Fight the Storm",
+            area: "Twine Peaks",
+            zone: "Forest",
+            powerLevel: 88,
+          },
+        ],
+        totalVbucks: 50,
+      }),
+    ),
+  );
+  assert.match(singleMission.title, /50 V-Bucks/);
+  assert.match(singleMission.title, /Fight the Storm/);
+  assert.match(singleMission.body, /Twine Peaks/);
+  assert.equal(singleMission.url, "/vbucks-missions");
   for (const lang of ["en", "es", "fr", "ru", "de", "pt", "zh", "ar-SA", "fa-IR"]) {
     const s = push.pushStringsFor(lang);
     assert.ok(s.title.includes("V-Bucks"), `${lang} title must keep the V-Bucks term`);
     assert.ok(s.body.trim().length > 0, `${lang} body must be non-empty`);
+    assert.ok(s.cta.trim().length > 0, `${lang} cta must be non-empty`);
   }
 });
 
@@ -487,11 +509,11 @@ test("WebBox daily notification copy announces availability in every locale", ()
     }
   }
 
-  // Exact English copy as specified.
-  assert.deepEqual(push.pushStringsFor("en"), {
-    title: "V-Bucks missions are available!",
-    body: "Check them out.",
-  });
+  // Exact English fallback copy & CTA.
+  const en = push.pushStringsFor("en");
+  assert.equal(en.title, "V-Bucks missions are available!");
+  assert.equal(en.body, "Check them out.");
+  assert.equal(en.cta, "View Mission");
 });
 
 test("the service worker fallback carries the same product copy", async () => {
@@ -522,7 +544,7 @@ test("WebBox and test payloads are shape-compatible for showNotification()", () 
     assert.equal(typeof test[key], "string", `test payload needs ${key}`);
   }
   // Relative, same-origin click target (sw.js requires a leading "/").
-  assert.match(webbox.url, /^\/[a-z-]*\/?$/);
+  assert.match(webbox.url, /^\/(?:[a-zA-Z-]+\/)?vbucks-missions$/);
   assert.equal(webbox.date, "2026-09-24");
   // sw.js hardcodes icon/badge — neither payload may override or omit them.
   assert.ok(!("icon" in webbox) && !("icon" in test));
@@ -1249,7 +1271,11 @@ test("admin test push delivers through the real VAPID + RFC 8291 path", async ()
   assert.equal(requests[0].url, record.endpoint);
   assert.equal(requests[0].init.method, "POST");
   assert.match(requests[0].init.headers.Authorization, /^vapid t=/);
-  assert.match(requests[0].init.headers["Crypto-Key"], /^p256ecdsa=/);
+  assert.equal(
+    "Crypto-Key" in requests[0].init.headers,
+    false,
+    "RFC 8291 aes128gcm must not emit legacy Crypto-Key",
+  );
   assert.equal(requests[0].init.headers["Content-Encoding"], "aes128gcm");
   // 86 bytes of VAPID-signed header material precede the encrypted body.
   assert.ok(requests[0].init.body.byteLength > 86);
@@ -1285,8 +1311,13 @@ test("admin test push reports a rejected delivery instead of throwing", async ()
   assert.equal(rejected.data.success, false);
   assert.equal(rejected.data.delivered, false);
   assert.equal(rejected.data.status, 404);
+  // A 404/410 response permanently deactivates the dead subscription.
+  assert.equal(await push.getPushSubscriptionByEndpoint(env, record.endpoint), null);
 
-  const unreachable = await push.handlePushTest(jsonRequest({ endpoint: record.endpoint }), env, {
+  // Re-subscribe an active subscription to exercise transient network unreachability.
+  const record2 = validSubscription({ endpoint: "https://push.example.com/sub/transient-test" });
+  await push.handlePushSubscribe(jsonRequest({ subscription: record2 }), env);
+  const unreachable = await push.handlePushTest(jsonRequest({ endpoint: record2.endpoint }), env, {
     sendImpl: async () => {
       throw new Error("network down");
     },
@@ -1365,14 +1396,14 @@ test("test push payload is fixed, generic, localized, and carries no mission dat
     JSON.parse(new TextDecoder().decode(push.buildTestPushPayload(subscription)));
   const de = decode({ language: "de" });
   assert.equal(de.title, "HawkBucks");
-  assert.equal(de.url, "/de/");
+  assert.equal(de.url, "/de/vbucks-missions");
   assert.equal(de.test, true);
   assert.ok(de.body.length > 0);
-  // Must not leak the real daily-mission payload (or its V-Bucks figures).
+  // Must not leak the real mission figures or V-Bucks counts in displayed copy.
   const serialized = JSON.stringify(de);
   assert.ok(!serialized.includes("Thunder Route"));
   assert.ok(!/V-Bucks/.test(serialized));
-  assert.ok(!/vBucks|vbucks/i.test(serialized));
+  assert.ok(!/vBucks|vbucks/i.test(`${de.title} ${de.body}`));
 
   for (const lang of ["en", "es", "fr", "ru", "de", "pt", "zh", "ar-SA", "fa-IR"]) {
     const payload = decode({ language: lang });

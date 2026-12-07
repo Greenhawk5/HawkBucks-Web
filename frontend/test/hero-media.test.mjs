@@ -50,10 +50,10 @@ test("0015 adds exactly one column and nothing destructive", async () => {
   );
 });
 
-test("0018 is the newest migration and the chain stays ordered", async () => {
+test("0019 is the newest migration and the chain stays ordered", async () => {
   const names = (await readdir(MIGRATIONS)).filter((name) => name.endsWith(".sql")).sort();
-  assert.equal(names.at(-1), "0018_hero_last_updated_override.sql");
-  for (let i = 1; i <= 18; i += 1) {
+  assert.equal(names.at(-1), "0019_notification_pipeline.sql");
+  for (let i = 1; i <= 19; i += 1) {
     assert.match(names[i - 1], new RegExp(`^${String(i).padStart(4, "0")}_`));
   }
 });

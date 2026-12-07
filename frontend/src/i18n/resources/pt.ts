@@ -395,6 +395,16 @@ export const pt: TranslationDictionary = {
     unsupported: "A configuração de notificações não é compatível com este navegador.",
     unsupportedInstallHint:
       "As notificações funcionam quando o HawkBucks está instalado como web app na Tela de Início. No Safari, toque em Compartilhar, depois em Adicionar à Tela de Início e ative as notificações novamente.",
+    pending: "Ativando notificações…",
+    pendingLabel: "Configuração de notificações em andamento",
+    expired:
+      "Sua inscrição de notificações expirou ou foi redefinida. Ative as notificações novamente.",
+    expiredLabel: "Inscrição expirada — ativar novamente",
+    setupFailed:
+      "Não foi possível concluir a configuração das notificações. Verifique sua conexão e tente novamente.",
+    disablePartial:
+      "Notificações desativadas neste dispositivo, mas a confirmação no servidor falhou.",
+    viewMissionCta: "Ver missão",
     enableLabel: "Ativar notificações de lembrete",
     disableLabel: "Desativar notificações de lembrete",
     blockedLabel: "Notificações de lembrete bloqueadas",

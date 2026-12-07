@@ -32,3 +32,11 @@ bucket_name = "hawkbucks-media"
 
 [triggers]
 crons = ["*/30 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true

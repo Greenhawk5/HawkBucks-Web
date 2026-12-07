@@ -23,6 +23,7 @@ import { useI18n } from "@/i18n";
 import { LANGUAGE_LIST } from "@/i18n/config";
 import type { LanguageCode } from "@/i18n/config";
 import { localizePath, splitLocalePath } from "@/lib/locale-urls";
+import { syncReminderSubscriptionLanguage } from "@/lib/reminders";
 import { cn } from "@/lib/utils";
 
 const MENU_SURFACE =
@@ -50,6 +51,7 @@ export function LanguageMenu({
 
   const selectLanguage = (code: LanguageCode) => {
     setLanguage(code);
+    void syncReminderSubscriptionLanguage(code);
     const { basePath } = splitLocalePath(pathname);
     const target = localizePath(basePath, code);
     if (target !== pathname) {

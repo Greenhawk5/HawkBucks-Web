@@ -1,54 +1,170 @@
-// Phase 8 — Web Push service worker. Scope: root (/sw.js). No offline
-// caching, no PWA precache — push + notificationclick only.
+// Web Push service worker. Scope: root (/sw.js). No offline caching, no PWA precache.
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+function sanitizeRelativeUrl(raw, fallback = "/vbucks-missions") {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
+  return trimmed.slice(0, 240);
+}
+
 self.addEventListener("push", (event) => {
-  // Last-resort copy for a malformed/absent payload. Mirrors the English
-  // WebBox notification body in worker/push.js PUSH_STRINGS.en, so a
-  // broken payload never renders something less useful than a valid one.
+  // Fallback copy synchronized with PUSH_STRINGS.en.
   const fallback = {
     title: "V-Bucks missions are available!",
     body: "Check them out.",
-    url: "/",
+    url: "/vbucks-missions",
+    cta: "View Mission",
+    tag: "hawkbucks-missions",
   };
   let data = { ...fallback };
   try {
     const incoming = event.data ? event.data.json() : null;
     if (incoming && typeof incoming === "object") {
-      if (typeof incoming.title === "string" && incoming.title)
-        data.title = incoming.title.slice(0, 120);
-      if (typeof incoming.body === "string" && incoming.body)
-        data.body = incoming.body.slice(0, 200);
-      if (typeof incoming.url === "string" && incoming.url.startsWith("/"))
-        data.url = incoming.url.slice(0, 200);
+      if (typeof incoming.title === "string" && incoming.title.trim()) {
+        data.title = incoming.title.trim().slice(0, 120);
+      }
+      if (typeof incoming.body === "string" && incoming.body.trim()) {
+        data.body = incoming.body.trim().slice(0, 200);
+      }
+      data.url = sanitizeRelativeUrl(incoming.url, fallback.url);
+      if (typeof incoming.cta === "string" && incoming.cta.trim()) {
+        data.cta = incoming.cta.trim().slice(0, 40);
+      }
+      if (typeof incoming.tag === "string" && incoming.tag.trim()) {
+        data.tag = incoming.tag.trim().slice(0, 80);
+      }
     }
   } catch {
     // Keep generic fallback; never leak parse errors.
   }
-  const promise = self.registration.showNotification(data.title, {
+
+  const options = {
     body: data.body,
     icon: "/icon-192.png",
     badge: "/favicon.png",
+    tag: data.tag,
+    renotify: true,
     data: { url: data.url || "/" },
-  });
-  event.waitUntil(promise);
+  };
+
+  if (
+    typeof Notification !== "undefined" &&
+    typeof Notification.maxActions === "number" &&
+    Notification.maxActions > 0 &&
+    data.cta
+  ) {
+    options.actions = [{ action: "view", title: data.cta }];
+  }
+
+  event.waitUntil(self.registration.showNotification(data.title, options));
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const raw = event.notification.data && event.notification.data.url;
-  const url = typeof raw === "string" && raw.startsWith("/") ? raw : "/";
+  const url = sanitizeRelativeUrl(raw, "/vbucks-missions");
+
   const promise = self.clients
     .matchAll({ type: "window", includeUncontrolled: true })
-    .then((windows) => {
+    .then(async (windows) => {
       for (const win of windows) {
         try {
           const u = new URL(win.url);
-          if (u.pathname === url && "focus" in win) return win.focus();
+          if (u.pathname === url && "focus" in win) {
+            return win.focus();
+          }
         } catch {
           // Ignore unparseable client URLs.
+        }
+      }
+      for (const win of windows) {
+        try {
+          if ("navigate" in win && "focus" in win) {
+            const navigated = await win.navigate(url);
+            return (navigated || win).focus();
+          }
+        } catch {
+          // Fall through to openWindow.
         }
       }
       if (self.clients.openWindow) return self.clients.openWindow(url);
       return undefined;
     });
+
   event.waitUntil(promise);
+});
+
+function base64UrlToUint8Array(value) {
+  const normalized = String(value).replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  const work = (async () => {
+    try {
+      const oldSub = event.oldSubscription;
+      const oldEndpoint =
+        oldSub && typeof oldSub.endpoint === "string" ? oldSub.endpoint : undefined;
+
+      let nextSub = event.newSubscription || null;
+      if (!nextSub) {
+        let appServerKey = oldSub?.options?.applicationServerKey ?? null;
+        if (!appServerKey) {
+          const keyRes = await fetch("/api/push/public-key", { credentials: "same-origin" });
+          if (keyRes.ok) {
+            const keyData = await keyRes.json();
+            if (typeof keyData?.publicKey === "string" && keyData.publicKey) {
+              appServerKey = base64UrlToUint8Array(keyData.publicKey).buffer;
+            }
+          }
+        }
+        if (!appServerKey) return;
+        nextSub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        });
+      }
+
+      const subJson = typeof nextSub.toJSON === "function" ? nextSub.toJSON() : null;
+      if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) return;
+
+      await fetch("/api/push/resubscribe", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          subscription: {
+            endpoint: subJson.endpoint,
+            keys: subJson.keys,
+            expirationTime: subJson.expirationTime ?? null,
+          },
+          oldEndpoint,
+        }),
+      });
+
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const win of windows) {
+        try {
+          win.postMessage({ type: "hawkbucks:push-subscription-changed" });
+        } catch {
+          // Ignore postMessage failure.
+        }
+      }
+    } catch {
+      // Browser SW lifecycle cannot surface prompts; client status reconciles on next visit.
+    }
+  })();
+  event.waitUntil(work);
 });

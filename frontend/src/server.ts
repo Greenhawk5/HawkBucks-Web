@@ -184,6 +184,111 @@ async function serveDynamicSitemap(request: Request, env: unknown): Promise<Resp
   }
 }
 
+async function servePushProxy(
+  request: Request,
+  requestUrl: URL,
+  env: unknown,
+): Promise<Response | null> {
+  const resolveBinding = () => {
+    const runtime = (
+      request as unknown as {
+        runtime?: {
+          cloudflare?: { env?: { HAWKBUCKS_API?: { fetch(r: Request): Promise<Response> } } };
+        };
+      }
+    ).runtime?.cloudflare?.env;
+    return (
+      (env as { HAWKBUCKS_API?: { fetch(r: Request): Promise<Response> } } | undefined)
+        ?.HAWKBUCKS_API ?? runtime?.HAWKBUCKS_API
+    );
+  };
+
+  if (requestUrl.pathname === "/api/push/public-key" && request.method === "GET") {
+    try {
+      const binding = resolveBinding();
+      if (!binding) {
+        return Response.json(
+          { success: false, message: "Push service unavailable." },
+          { status: 503 },
+        );
+      }
+      const upstream = await binding.fetch(
+        new Request("https://hawkbucks-worker.internal/api/push/public-key", {
+          headers: { accept: "application/json" },
+        }),
+      );
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "private, no-store",
+        },
+      });
+    } catch {
+      return Response.json(
+        { success: false, message: "Push service unavailable." },
+        { status: 503 },
+      );
+    }
+  }
+
+  if (requestUrl.pathname === "/api/push/resubscribe" && request.method === "POST") {
+    const origin = request.headers.get("origin");
+    const fetchSite = request.headers.get("sec-fetch-site");
+    const sameOrigin =
+      (origin && origin === requestUrl.origin) ||
+      (!origin && (fetchSite === "same-origin" || fetchSite === null));
+    if (!sameOrigin) {
+      return Response.json({ success: false, message: "Forbidden." }, { status: 403 });
+    }
+    try {
+      const binding = resolveBinding();
+      if (!binding) {
+        return Response.json(
+          { success: false, message: "Push service unavailable." },
+          { status: 503 },
+        );
+      }
+      const payload = (await request.json()) as {
+        subscription?: Record<string, unknown>;
+        oldEndpoint?: string;
+      };
+      const subRes = await binding.fetch(
+        new Request("https://hawkbucks-worker.internal/api/push/subscribe", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ subscription: payload?.subscription }),
+        }),
+      );
+      if (
+        subRes.ok &&
+        typeof payload?.oldEndpoint === "string" &&
+        payload.oldEndpoint &&
+        payload.oldEndpoint !== payload?.subscription?.["endpoint"]
+      ) {
+        await binding.fetch(
+          new Request("https://hawkbucks-worker.internal/api/push/unsubscribe", {
+            method: "POST",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ endpoint: payload.oldEndpoint }),
+          }),
+        );
+      }
+      return new Response(subRes.body, {
+        status: subRes.status,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "private, no-store",
+        },
+      });
+    } catch {
+      return Response.json({ success: false, message: "Invalid request." }, { status: 400 });
+    }
+  }
+
+  return null;
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     // Phase 23 — one cryptographically random CSP nonce per HTTP response,
@@ -232,6 +337,10 @@ export default {
     // from the current request (see src/services/missions.server.ts).
     if (requestUrl.pathname === "/sitemap.xml") {
       return harden(await serveDynamicSitemap(request, env));
+    }
+    const pushProxyResponse = await servePushProxy(request, requestUrl, env);
+    if (pushProxyResponse) {
+      return harden(pushProxyResponse);
     }
     try {
       const handler = await getServerEntry();

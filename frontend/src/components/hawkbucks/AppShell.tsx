@@ -473,16 +473,14 @@ function WelcomeDialog() {
   // registration. No auto-prompt on mount or on dialog open.
   const sharedReminders = useReminderNotificationsShared();
   const enableReminders = React.useCallback(async () => {
-    if (reminderBusy) return;
+    if (reminderBusy || sharedReminders.busy) return;
     setReminderBusy(true);
-    setReminderStatus(null);
+    setReminderStatus(t("notifications.pending"));
     try {
-      const { ok, state } = await enableReminderNotifications(currentLanguage);
+      const { ok, state, reason } = await enableReminderNotifications(currentLanguage);
       await sharedReminders.refresh();
       if (!ok) {
         reminders.setEnabled(false);
-        // Re-resolve: the mutation's own state can be "off" while the true
-        // cause is a blocked or unsupported browser.
         const resolved = await resolveReminderState();
         const hint = unsupportedMessageKey() === "unsupportedInstallHint";
         setReminderStatus(
@@ -493,7 +491,9 @@ function WelcomeDialog() {
                 ? hint
                   ? "notifications.unsupportedInstallHint"
                   : "notifications.unsupported"
-                : "notifications.disabled",
+                : reason === "setupFailed"
+                  ? "notifications.setupFailed"
+                  : "notifications.disabled",
           ),
         );
         return;
@@ -503,12 +503,12 @@ function WelcomeDialog() {
       setReminderStatus(t("notifications.enabled"));
     } catch {
       reminders.setEnabled(false);
-      setReminderStatus(t("notifications.disabled"));
+      setReminderStatus(t("notifications.setupFailed"));
     } finally {
       setReminderBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reminderBusy, currentLanguage]);
+  }, [reminderBusy, sharedReminders.busy, currentLanguage]);
 
   return (
     <Dialog

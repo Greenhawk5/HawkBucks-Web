@@ -5,16 +5,17 @@ import {
   disableReminderNotifications,
   enableReminderNotifications,
   resolveReminderState,
+  subscribeReminderChanges,
   type ReminderOutcome,
   type ReminderState,
+  type ResolvedReminderState,
 } from "@/lib/reminders";
 import { useI18n } from "@/i18n";
 
 /**
- * Shared reminder-notification state for the sidebar toggle and the Welcome
- * dialog. Derives ON/OFF from the real browser subscription state, never
- * from the local flag alone. No optimistic updates: state changes only
- * after the canonical enable/disable path succeeds.
+ * Shared reminder-notification state hook for Sidebar toggle, Mobile drawer toggle,
+ * Welcome dialog, and Admin diagnostic card. Subscribes to same-tab updates,
+ * SW pushsubscriptionchange messages, storage events, and focus reconciliation.
  */
 export function useReminderNotifications() {
   const { currentLanguage } = useI18n();
@@ -22,22 +23,14 @@ export function useReminderNotifications() {
   const [endpoint, setEndpoint] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [messageKey, setMessageKey] = React.useState<
-    "enabled" | "disabled" | "blocked" | "unsupported" | null
+    "enabled" | "disabled" | "blocked" | "unsupported" | "pending" | "expired" | null
   >(null);
 
-  // Guard for mutations. A ref (not the `busy` state) is what actually
-  // serializes them: two clicks inside one render both observe the same stale
-  // `busy: false`, so a state-only check lets the second click through and the
-  // two transitions race. The `busy` state still drives the disabled UI.
   const inFlight = React.useRef(false);
-
-  // Mirrors the canonical state for callbacks that must read the latest value
-  // without taking `state` as a dependency (which would rebuild them on every
-  // transition and risk acting on a stale closure).
-  const stateRef = React.useRef<Exclude<ReminderState, "loading">>("off");
+  const stateRef = React.useRef<ResolvedReminderState>("off");
 
   const applyResolved = React.useCallback(
-    (resolved: { state: Exclude<ReminderState, "loading">; endpoint: string | null }) => {
+    (resolved: { state: ResolvedReminderState; endpoint: string | null }) => {
       stateRef.current = resolved.state;
       setState(resolved.state);
       setEndpoint(resolved.endpoint);
@@ -48,59 +41,91 @@ export function useReminderNotifications() {
             ? "blocked"
             : resolved.state === "unsupported"
               ? "unsupported"
-              : null,
+              : resolved.state === "expired"
+                ? "expired"
+                : resolved.state === "pending"
+                  ? "pending"
+                  : null,
       );
     },
     [],
   );
 
-  const refresh = React.useCallback(async () => {
-    applyResolved(await resolveReminderState());
-  }, [applyResolved]);
+  const refresh = React.useCallback(
+    async (verifyBackend = true) => {
+      const local = await resolveReminderState({ verifyBackend: false });
+      applyResolved(local);
+      if (verifyBackend && local.state === "on" && local.endpoint) {
+        const verified = await resolveReminderState({ verifyBackend: true });
+        if (verified.state !== local.state) {
+          applyResolved(verified);
+        }
+      }
+    },
+    [applyResolved],
+  );
 
   React.useEffect(() => {
-    void refresh();
+    void refresh(true);
   }, [refresh]);
 
-  // Cross-tab / cross-component sync: the Welcome dialog and the sidebar
-  // share the localStorage opt-in flag.
   React.useEffect(() => {
+    return subscribeReminderChanges((hint) => {
+      if (hint?.pending) {
+        setState("pending");
+        setMessageKey("pending");
+      } else {
+        void refresh(false);
+      }
+    });
+  }, [refresh]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
     const onStorage = (event: StorageEvent) => {
-      if (event.key === NOTIFICATIONS_STORAGE_KEY) void refresh();
+      if (event.key === NOTIFICATIONS_STORAGE_KEY) void refresh(false);
     };
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [refresh]);
-
-  // Reconcile when tab regains focus (e.g. user changed site settings).
-  React.useEffect(() => {
     const onFocus = () => {
-      void refresh();
+      void refresh(true);
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void refresh(true);
     };
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === "hawkbucks:push-subscription-changed") {
+        void refresh(true);
+      }
+    };
+    window.addEventListener("storage", onStorage);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+    }
     return () => {
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
     };
   }, [refresh]);
 
   const enable = React.useCallback(async (): Promise<ReminderOutcome> => {
-    if (inFlight.current) return { ok: false, state: stateRef.current };
+    if (inFlight.current) return { ok: false, state: stateRef.current, reason: "pending" };
     inFlight.current = true;
     setBusy(true);
+    setState("pending");
+    setMessageKey("pending");
     try {
       const result = await enableReminderNotifications(currentLanguage);
-      // Re-resolve after the mutation so the UI reflects the canonical source
-      // of truth rather than the mutation's own bookkeeping.
-      const resolved = await resolveReminderState();
+      const resolved = await resolveReminderState({ verifyBackend: false });
       applyResolved(resolved);
       return {
         ok: result.ok && resolved.state === "on",
         state: result.ok ? resolved.state : result.state,
+        ...(result.reason ? { reason: result.reason } : {}),
       };
     } finally {
       inFlight.current = false;
@@ -109,19 +134,16 @@ export function useReminderNotifications() {
   }, [applyResolved, currentLanguage]);
 
   const disable = React.useCallback(async (): Promise<ReminderOutcome> => {
-    if (inFlight.current) return { ok: false, state: stateRef.current };
+    if (inFlight.current) return { ok: false, state: stateRef.current, reason: "pending" };
     inFlight.current = true;
     setBusy(true);
     try {
-      const { ok, state: next } = await disableReminderNotifications();
-      const resolved = await resolveReminderState();
+      const { ok, state: next, reason } = await disableReminderNotifications();
+      const resolved = await resolveReminderState({ verifyBackend: false });
       applyResolved(resolved);
-      if (ok) return { ok: true, state: resolved.state };
-      // The disable got as far as removing the browser subscription, so the
-      // true state is OFF; only the server-side cleanup failed. Surface that
-      // partial failure without claiming the control is still ON.
+      if (ok) return { ok: true, state: resolved.state, ...(reason ? { reason } : {}) };
       setMessageKey(resolved.state === "on" ? "enabled" : "disabled");
-      return { ok: false, state: next };
+      return { ok: false, state: next, ...(reason ? { reason } : {}) };
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -129,8 +151,6 @@ export function useReminderNotifications() {
   }, [applyResolved]);
 
   const toggle = React.useCallback(async (): Promise<ReminderOutcome> => {
-    // Decide from the live canonical state at click time, not from a `state`
-    // value captured in this callback's closure.
     const current = await resolveReminderState();
     if (current.state === "on") return disable();
     return enable();
@@ -144,7 +164,7 @@ export function useReminderNotifications() {
     enabled: state === "on",
     ready: state !== "loading",
     storedOptIn: readStoredFlag(NOTIFICATIONS_STORAGE_KEY, false),
-    refresh,
+    refresh: () => refresh(true),
     enable,
     disable,
     toggle,
