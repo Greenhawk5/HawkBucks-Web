@@ -69,6 +69,7 @@ function installBrowser({
   existingSubscription = false,
 } = {}) {
   const store = new Map([[STORAGE_KEY, optIn ? "1" : "0"]]);
+  const registerCalls = [];
   let subscription = existingSubscription ? makeSubscription("https://push.example/seed") : null;
   let permission = initialPermission;
 
@@ -141,7 +142,8 @@ function installBrowser({
         get ready() {
           return registrationMode === "present" ? Promise.resolve(registration) : never;
         },
-        async register() {
+        async register(scriptURL, options) {
+          registerCalls.push({ scriptURL, options });
           return registration;
         },
       },
@@ -152,6 +154,7 @@ function installBrowser({
 
   return {
     store,
+    registerCalls,
     get subscription() {
       return subscription;
     },
@@ -413,6 +416,7 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
   const listeners = new Map();
   const shownNotifications = [];
   const openedWindows = [];
+  const postedMessages = [];
   const fetchedCalls = [];
   let focusedWindow = null;
 
@@ -447,7 +451,12 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
       skipWaiting: async () => undefined,
       clients: {
         claim: async () => undefined,
-        matchAll: async () => [],
+        matchAll: async () => [
+          {
+            url: "https://hawkbucks.com/admin",
+            postMessage: (msg) => postedMessages.push(msg),
+          },
+        ],
         openWindow: async (url) => {
           openedWindows.push(url);
           return { url };
@@ -485,8 +494,13 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
   assert.equal(shownNotifications[0].title, "50 V-Bucks — Fight the Storm");
   assert.equal(shownNotifications[0].opts.actions[0].title, "View Mission");
   assert.equal(shownNotifications[0].opts.data.url, "/es/vbucks-missions");
+  assert.equal(postedMessages.length, 1);
+  assert.equal(postedMessages[0].type, "hawkbucks:push-received");
+  assert.equal(postedMessages[0].title, "50 V-Bucks — Fight the Storm");
+  assert.equal(postedMessages[0].url, "/es/vbucks-missions");
 
   // 2. Simulate notificationclick when all tabs are closed -> openWindow('/es/vbucks-missions').
+  sandbox.self.clients.matchAll = async () => [];
   const clickWaits = [];
   let closed = false;
   listeners.get("notificationclick")({
@@ -549,7 +563,7 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
 });
 
 test("suppressed or hung Notification.requestPermission does not lock toggle in pending permanently", async () => {
-  installBrowser({ initialPermission: "default" });
+  const browser = installBrowser({ initialPermission: "default" });
   globalThis.Notification.requestPermission = () => new Promise(() => {});
   const m = await load();
 
@@ -557,4 +571,12 @@ test("suppressed or hung Notification.requestPermission does not lock toggle in 
   assert.equal(result.ok, false);
   assert.equal(result.state, "off");
   assert.equal(result.reason, "permissionDismissed");
+
+  // Confirm canonical registration always passes updateViaCache: 'none' once permission is granted.
+  globalThis.Notification.requestPermission = async () => "granted";
+  const enabled = await m.enableReminderNotifications("en");
+  assert.equal(enabled.ok, true);
+  assert.deepEqual(browser.registerCalls, [
+    { scriptURL: "/sw.js", options: { scope: "/", updateViaCache: "none" } },
+  ]);
 });

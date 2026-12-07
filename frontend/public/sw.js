@@ -24,10 +24,12 @@ self.addEventListener("push", (event) => {
     cta: "View Mission",
     tag: "hawkbucks-missions",
   };
+  let isTestPayload = false;
   let data = { ...fallback };
   try {
     const incoming = event.data ? event.data.json() : null;
     if (incoming && typeof incoming === "object") {
+      isTestPayload = Boolean(incoming.test);
       if (typeof incoming.title === "string" && incoming.title.trim()) {
         data.title = incoming.title.trim().slice(0, 120);
       }
@@ -64,7 +66,31 @@ self.addEventListener("push", (event) => {
     options.actions = [{ action: "view", title: data.cta }];
   }
 
-  event.waitUntil(self.registration.showNotification(data.title, options));
+  const work = self.registration.showNotification(data.title, options).then(async () => {
+    try {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const win of windows) {
+        try {
+          win.postMessage({
+            type: "hawkbucks:push-received",
+            title: data.title,
+            body: data.body,
+            cta: data.cta,
+            url: data.url,
+            tag: data.tag,
+            test: isTestPayload,
+            receivedAt: Date.now(),
+          });
+        } catch {
+          // Telemetry postMessage to individual tab is best-effort.
+        }
+      }
+    } catch {
+      // Telemetry lookup must never fail notification handling.
+    }
+  });
+
+  event.waitUntil(work);
 });
 
 self.addEventListener("notificationclick", (event) => {

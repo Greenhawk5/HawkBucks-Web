@@ -200,7 +200,7 @@ export async function resolveReminderState(options?: { verifyBackend?: boolean }
 async function registerServiceWorker(): Promise<boolean> {
   if (typeof window !== "undefined" && "serviceWorker" in navigator) {
     try {
-      await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
       return true;
     } catch {
       return false;

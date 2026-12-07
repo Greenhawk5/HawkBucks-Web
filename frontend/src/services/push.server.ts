@@ -174,3 +174,70 @@ export async function sendTestPushServer(input: { endpoint: string }): Promise<{
     ...(typeof data.message === "string" ? { message: data.message } : {}),
   };
 }
+
+export interface IsolatedTestMissionResult {
+  success: boolean;
+  delivered: boolean;
+  deduplicated: boolean;
+  status: number;
+  jobId?: string | null;
+  jobStatus?: string | null;
+  deliveryId?: string | null;
+  deliveryStatus?: string | null;
+  targetCount?: number;
+  sentCount?: number;
+  failedCount?: number;
+  testDateKey?: string;
+  scenarioKey?: string;
+  subscriptionTag?: string;
+  message?: string;
+}
+
+/**
+ * Admin-only isolated Mission notification pipeline test.
+ * Runs the production job/delivery pipeline strictly for the admin's own
+ * active subscription endpoint without writing fake Missions to KV or touching
+ * ordinary users.
+ */
+export async function sendIsolatedTestMissionServer(input: {
+  endpoint: string;
+  scenarioKey?: string;
+}): Promise<IsolatedTestMissionResult> {
+  const res = await callPush("/api/push/test-mission", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      endpoint: input.endpoint,
+      ...(typeof input.scenarioKey === "string" && input.scenarioKey
+        ? { scenarioKey: input.scenarioKey }
+        : {}),
+    }),
+  });
+  if (!res.ok) {
+    return {
+      success: false,
+      delivered: false,
+      deduplicated: false,
+      status: res.status,
+      message: `Worker responded HTTP ${res.status}.`,
+    };
+  }
+  const data = (await res.json()) as Partial<IsolatedTestMissionResult>;
+  return {
+    success: data.success === true,
+    delivered: data.delivered === true,
+    deduplicated: data.deduplicated === true,
+    status: typeof data.status === "number" ? data.status : 0,
+    ...(data.jobId !== undefined ? { jobId: data.jobId } : {}),
+    ...(data.jobStatus !== undefined ? { jobStatus: data.jobStatus } : {}),
+    ...(data.deliveryId !== undefined ? { deliveryId: data.deliveryId } : {}),
+    ...(data.deliveryStatus !== undefined ? { deliveryStatus: data.deliveryStatus } : {}),
+    ...(typeof data.targetCount === "number" ? { targetCount: data.targetCount } : {}),
+    ...(typeof data.sentCount === "number" ? { sentCount: data.sentCount } : {}),
+    ...(typeof data.failedCount === "number" ? { failedCount: data.failedCount } : {}),
+    ...(typeof data.testDateKey === "string" ? { testDateKey: data.testDateKey } : {}),
+    ...(typeof data.scenarioKey === "string" ? { scenarioKey: data.scenarioKey } : {}),
+    ...(typeof data.subscriptionTag === "string" ? { subscriptionTag: data.subscriptionTag } : {}),
+    ...(typeof data.message === "string" ? { message: data.message } : {}),
+  };
+}

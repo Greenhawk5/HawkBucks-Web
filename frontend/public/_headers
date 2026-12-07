@@ -42,7 +42,7 @@
   X-Frame-Options: DENY
 
 /sw.js
-  Cache-Control: public, max-age=0, must-revalidate
+  Cache-Control: private, no-cache, no-store, must-revalidate
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

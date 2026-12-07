@@ -5,6 +5,7 @@ import {
   handlePushUnsubscribe,
   handlePushPublicKey,
   handlePushTest,
+  handlePushTestMission,
   handlePushStatus,
   handlePushDiagnostics,
   runPushFanout,
@@ -1180,6 +1181,14 @@ export default {
       url.pathname === '/api/push/test'
     ) {
       const result = await handlePushTest(request, env);
+      return json(result.data, result.status);
+    }
+
+    if (
+      request.method === 'POST' &&
+      url.pathname === '/api/push/test-mission'
+    ) {
+      const result = await handlePushTestMission(request, env);
       return json(result.data, result.status);
     }
 

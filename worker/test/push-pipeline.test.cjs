@@ -636,3 +636,123 @@ test("parseWorldInfo enforces availableUntil and validFrom windows accurately", 
   assert.equal(afterScheduledRelease.missions.length, 2);
   assert.equal(afterScheduledRelease.totalVbucks, 75);
 });
+
+test("handlePushTestMission delivers RFC8291 mission push exclusively to target device without side effects or duplicates", async () => {
+  const push = await loadPushModule();
+  const db = createRealMigratedD1();
+  const vapid = await generateVapidPair();
+  const env = {
+    DB: db,
+    VAPID_PUBLIC_KEY: vapid.publicKey,
+    VAPID_PRIVATE_JWK: vapid.privateJwk,
+    VAPID_SUBJECT: "mailto:alerts@hawkbucks.com",
+  };
+
+  const targetSub = await createBrowserSubscriber("https://fcm.googleapis.com/fcm/send/admin-chrome");
+  const otherSub = await createBrowserSubscriber("https://fcm.googleapis.com/fcm/send/ordinary-user");
+
+  await push.handlePushSubscribe(jsonReq(targetSub.record), env);
+  await push.handlePushSubscribe(jsonReq(otherSub.record), env);
+  await db
+    .prepare("UPDATE push_subscriptions SET last_notified_utc='2026-12-01' WHERE endpoint=?")
+    .bind(targetSub.record.endpoint)
+    .run();
+
+  const sentRequests = [];
+  const fetchImpl = async (url, init) => {
+    sentRequests.push({ url, headers: init.headers, body: init.body });
+    return { status: 201 };
+  };
+
+  // 1. First call executes isolated test mission pipeline strictly for admin-chrome.
+  const firstRes = await push.handlePushTestMission(
+    jsonReq({ endpoint: targetSub.record.endpoint, scenarioKey: "verify-isolated" }),
+    env,
+    {
+      dateString: "2026-12-08",
+      nowIso: "2026-12-08T12:00:00.000Z",
+      fetchImpl,
+    },
+  );
+  const firstData = firstRes.data;
+  assert.equal(firstRes.status, 200);
+  assert.equal(firstData.success, true);
+  assert.equal(firstData.delivered, true);
+  assert.equal(firstData.deduplicated, false);
+  assert.equal(firstData.status, 201);
+  assert.equal(firstData.jobStatus, "completed");
+  assert.equal(firstData.deliveryStatus, "sent");
+  assert.equal(firstData.targetCount, 1);
+  assert.equal(firstData.sentCount, 1);
+  assert.equal(firstData.testDateKey, "test:2026-12-08");
+  assert.equal(sentRequests.length, 1, "Only target device may receive isolated mission push");
+  assert.equal(sentRequests[0].url, targetSub.record.endpoint);
+
+  // Decrypt actual wire payload to confirm real mission content reached RFC8291 ciphertext.
+  const decryptedBytes = await decryptAes128GcmPayload(
+    push,
+    sentRequests[0].body,
+    targetSub.keyPair,
+    targetSub.p256dhBytes,
+    targetSub.authBytes,
+  );
+  const decoded = JSON.parse(new TextDecoder().decode(decryptedBytes));
+  assert.equal(decoded.title, "50 V-Bucks — Fight the Storm");
+  assert.equal(decoded.url, "/vbucks-missions");
+
+  // Confirm ordinary user received 0 deliveries and target's last_notified_utc was NOT overwritten.
+  const targetRow = await db
+    .prepare("SELECT last_notified_utc FROM push_subscriptions WHERE endpoint=?")
+    .bind(targetSub.record.endpoint)
+    .first();
+  assert.equal(targetRow.last_notified_utc, "2026-12-01");
+  const totalDeliveries = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM notification_deliveries")
+    .bind()
+    .first();
+  assert.equal(totalDeliveries.cnt, 1);
+
+  // 2. Second identical call within same scenarioKey is deduplicated with zero duplicate pushes.
+  const secondRes = await push.handlePushTestMission(
+    jsonReq({ endpoint: targetSub.record.endpoint, scenarioKey: "verify-isolated" }),
+    env,
+    {
+      dateString: "2026-12-08",
+      nowIso: "2026-12-08T12:01:00.000Z",
+      fetchImpl,
+    },
+  );
+  const secondData = secondRes.data;
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondData.success, true);
+  assert.equal(secondData.delivered, false);
+  assert.equal(secondData.deduplicated, true);
+  assert.equal(sentRequests.length, 1, "Deduplicated replay must not send a second push");
+
+  // 3. Subsequent normal runPushFanout sends to BOTH users cleanly without colliding with isolated test.
+  const fanoutSummary = await push.runPushFanout(
+    env,
+    async () => ({
+      lastUpdated: "2026-12-08T12:05:00.000Z",
+      totalVbucks: 35,
+      missions: [
+        {
+          id: "real-m1",
+          alertGuid: "real-guid-1",
+          reward: 35,
+          area: "Stonewood",
+          mission: "Retrieve the Data",
+          zone: "Suburbs",
+          powerLevel: 15,
+        },
+      ],
+    }),
+    "2026-12-08",
+    {
+      nowIso: "2026-12-08T12:05:00.000Z",
+      fetchImpl,
+    },
+  );
+  assert.equal(fanoutSummary.sent, 2, "Normal mission fanout must reach all active subscribers");
+  assert.equal(sentRequests.length, 3);
+});

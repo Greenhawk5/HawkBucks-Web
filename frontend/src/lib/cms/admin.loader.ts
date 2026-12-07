@@ -288,6 +288,49 @@ export const sendTestPush = createServerFn({ method: "POST" })
     return sendTestPushServer({ endpoint: data.endpoint });
   });
 
+export interface AdminIsolatedTestMissionInput {
+  endpoint: string;
+  scenarioKey?: string;
+}
+
+export type AdminIsolatedTestMissionResult =
+  import("@/services/push.server").IsolatedTestMissionResult;
+
+/**
+ * Admin-only isolated Mission notification pipeline test.
+ * Enforces CMS admin capability + same-origin CSRF server-side, targets ONLY
+ * the calling admin's registered subscription endpoint, never modifies KV, and
+ * isolates test job rows under test:<YYYY-MM-DD>.
+ */
+export const sendIsolatedTestMission = createServerFn({ method: "POST" })
+  .validator((input: AdminIsolatedTestMissionInput) => {
+    const endpoint = typeof input.endpoint === "string" ? input.endpoint.trim() : "";
+    if (!endpoint || endpoint.length > 2048) {
+      throw new Error("Invalid input: expected an endpoint URL.");
+    }
+    try {
+      const parsed = new URL(endpoint);
+      if (parsed.protocol !== "https:") {
+        throw new Error("Invalid input: expected an https endpoint.");
+      }
+    } catch {
+      throw new Error("Invalid input: expected an https endpoint.");
+    }
+    const rawKey = typeof input.scenarioKey === "string" ? input.scenarioKey.trim() : "";
+    const scenarioKey = rawKey && /^[a-zA-Z0-9_-]{1,40}$/.test(rawKey) ? rawKey : undefined;
+    return { endpoint, ...(scenarioKey ? { scenarioKey } : {}) };
+  })
+  .handler(async ({ data }): Promise<AdminIsolatedTestMissionResult> => {
+    const { resolveRequestCmsDb } = await import("./db.server");
+    const auth: typeof import("./auth.server") = await import("./auth.server");
+    auth.assertSameOriginForMutation();
+    const { db } = await resolveRequestCmsDb();
+    const session = await auth.resolveRequestSession(db);
+    auth.requireCapability(session, "cms.admin");
+    const { sendIsolatedTestMissionServer } = await import("@/services/push.server");
+    return sendIsolatedTestMissionServer(data);
+  });
+
 export type { PushDiagnosticsSummary } from "@/services/push.server";
 
 /**

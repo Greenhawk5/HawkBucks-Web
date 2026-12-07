@@ -1232,6 +1232,184 @@ export async function handlePushTest(request, env, deps = {}) {
   }
 }
 
+export async function handlePushTestMission(request, env, deps = {}) {
+  let input = null;
+  try {
+    input = await request.json();
+  } catch {
+    return pushJson({ success: false, message: 'Invalid JSON body.' }, 400);
+  }
+  const endpoint = typeof input?.endpoint === 'string' ? input.endpoint.trim() : '';
+  if (!endpoint || endpoint.length > PUSH_MAX_ENDPOINT_LENGTH) {
+    return pushJson({ success: false, message: 'Invalid subscription.' }, 400);
+  }
+  const rawKey = typeof input?.scenarioKey === 'string' ? input.scenarioKey.trim() : '';
+  const scenarioKey = /^[a-zA-Z0-9_-]{1,40}$/.test(rawKey) ? rawKey : 'isolated-v1';
+
+  if (!env?.DB) {
+    return pushJson({ success: false, message: 'Subscription storage is unavailable.' }, 503);
+  }
+
+  let subscription = null;
+  try {
+    subscription = await getPushSubscriptionByEndpoint(env, endpoint);
+  } catch {
+    return pushJson({ success: false, message: 'Subscription storage is unavailable.' }, 503);
+  }
+  if (!subscription) {
+    return pushJson(
+      { success: false, delivered: false, status: 0, message: 'No active subscription for this device.' },
+      404,
+    );
+  }
+
+  const caps = await detectSchemaCapabilities(env);
+  if (!caps.hasPipelineTables) {
+    return pushJson(
+      { success: false, delivered: false, status: 0, message: 'Notification pipeline tables are not migrated.' },
+      503,
+    );
+  }
+
+  if (!deps.sendImpl) {
+    const vapidCheck = await verifyVapidKeyPair(env);
+    if (!vapidCheck.valid) {
+      logPushEvent('vapid_keypair_invalid', { reason: vapidCheck.reason });
+      return pushJson(
+        { success: false, delivered: false, status: 0, message: `VAPID invalid: ${vapidCheck.reason}` },
+        503,
+      );
+    }
+  }
+
+  const nowIso = deps.nowIso || pushTimestamp();
+  const utcToday = deps.dateString || nowIso.slice(0, 10);
+  const testDateKey = `test:${utcToday}`;
+  const subTag = subscriptionTag(subscription.id);
+
+  const testMission = {
+    id: `isolated-test:${scenarioKey}`,
+    alertGuid: `test-isolated:${utcToday}:${scenarioKey}`,
+    reward: 50,
+    area: 'Twine Peaks',
+    mission: 'Fight the Storm',
+    zone: 'Forest',
+    powerLevel: 88,
+  };
+  const testMissionsPayload = {
+    lastUpdated: nowIso,
+    totalVbucks: 50,
+    missions: [testMission],
+  };
+
+  logPushEvent('isolated_mission_test_started', {
+    sub: subTag,
+    testDateKey,
+    scenarioKey,
+  });
+
+  const jobResult = await detectAndEnqueueMissionJob(env, testDateKey, testMissionsPayload, {
+    onlySubscriptionIds: [subscription.id],
+    isIsolatedTest: true,
+    nowIso,
+  });
+
+  if (!jobResult || !jobResult.created) {
+    const fingerprint = await buildMissionFingerprint(testDateKey, [testMission]);
+    const existingJob = await env.DB.prepare(
+      'SELECT id, status, target_count, sent_count, failed_count FROM notification_jobs WHERE mission_fingerprint=? LIMIT 1',
+    )
+      .bind(fingerprint)
+      .first();
+    logPushEvent('isolated_mission_test_deduplicated', {
+      sub: subTag,
+      jobId: existingJob?.id ?? null,
+      scenarioKey,
+    });
+    return pushJson(
+      {
+        success: true,
+        delivered: false,
+        deduplicated: true,
+        status: 0,
+        jobId: existingJob?.id ?? null,
+        jobStatus: existingJob?.status ?? 'completed',
+        targetCount: Number(existingJob?.target_count ?? 1),
+        sentCount: Number(existingJob?.sent_count ?? 0),
+        failedCount: Number(existingJob?.failed_count ?? 0),
+        testDateKey,
+        scenarioKey,
+        subscriptionTag: subTag,
+        message: 'Duplicate isolated test mission event suppressed by deduplication.',
+      },
+      200,
+    );
+  }
+
+  const summary = {
+    checked: 0,
+    sent: 0,
+    skipped: 0,
+    deactivated: 0,
+    transientFailures: 0,
+  };
+
+  await processPipelineDeliveries(env, testDateKey, summary, {
+    onlySubscriptionIds: [subscription.id],
+    isIsolatedTest: true,
+    nowIso,
+    sendImpl: deps.sendImpl,
+    fetchImpl: deps.fetchImpl,
+  });
+
+  const [jobRow, deliveryRow] = await Promise.all([
+    env.DB.prepare(
+      'SELECT id, status, target_count, sent_count, failed_count FROM notification_jobs WHERE id=? LIMIT 1',
+    )
+      .bind(jobResult.jobId)
+      .first(),
+    env.DB.prepare(
+      'SELECT id, status, http_status, error_code, error_message, sent_at FROM notification_deliveries WHERE job_id=? AND subscription_id=? LIMIT 1',
+    )
+      .bind(jobResult.jobId, subscription.id)
+      .first(),
+  ]);
+
+  const delivered = summary.sent > 0;
+  const httpStatus = Number(deliveryRow?.http_status ?? 0);
+
+  logPushEvent('isolated_mission_test_completed', {
+    sub: subTag,
+    jobId: jobResult.jobId,
+    delivered,
+    httpStatus,
+    deliveryStatus: deliveryRow?.status ?? null,
+  });
+
+  return pushJson(
+    {
+      success: delivered,
+      delivered,
+      deduplicated: false,
+      status: httpStatus,
+      jobId: jobResult.jobId,
+      jobStatus: jobRow?.status ?? null,
+      deliveryId: deliveryRow?.id ?? null,
+      deliveryStatus: deliveryRow?.status ?? null,
+      targetCount: Number(jobRow?.target_count ?? 1),
+      sentCount: Number(jobRow?.sent_count ?? summary.sent),
+      failedCount: Number(jobRow?.failed_count ?? summary.transientFailures),
+      testDateKey,
+      scenarioKey,
+      subscriptionTag: subTag,
+      message: delivered
+        ? `Isolated test mission delivered (HTTP ${httpStatus}) for job ${jobResult.jobId}.`
+        : `Isolated test mission delivery failed (${deliveryRow?.error_code || 'push_failed'}, HTTP ${httpStatus}).`,
+    },
+    200,
+  );
+}
+
 export function missionCacheUtcDate(missions) {
   const value = missions?.lastUpdated;
   if (typeof value !== 'string' || value.length < 10) return null;
@@ -1359,10 +1537,32 @@ export async function detectAndEnqueueMissionJob(env, dateString, missions, deps
     return { jobId, created: false, newMissionCount: summaryList.length };
   }
 
-  const allActiveSubs =
-    deps.subscriptions !== undefined ? deps.subscriptions : await listAllActivePushSubscriptions(env);
-  const eligibleSubs = allActiveSubs.filter(
-    (s) => !s.expiration_time || Number(s.expiration_time) > nowMs,
+  const allowedSet = Array.isArray(deps.onlySubscriptionIds)
+    ? new Set(deps.onlySubscriptionIds)
+    : null;
+  if (allowedSet && allowedSet.size === 0) {
+    return { jobId: null, created: false, newMissionCount: summaryList.length, targetCount: 0 };
+  }
+
+  let candidateSubs = [];
+  if (deps.subscriptions !== undefined) {
+    candidateSubs = deps.subscriptions;
+  } else if (allowedSet && allowedSet.size === 1) {
+    const [targetId] = [...allowedSet];
+    const row = await env.DB.prepare(
+      'SELECT id, endpoint, p256dh, auth, language, timezone, vapid_key_hash, expiration_time, last_notified_utc FROM push_subscriptions WHERE id=? AND is_active=1 LIMIT 1',
+    )
+      .bind(targetId)
+      .first();
+    if (row) candidateSubs = [row];
+  } else {
+    candidateSubs = await listAllActivePushSubscriptions(env);
+  }
+
+  const eligibleSubs = candidateSubs.filter(
+    (s) =>
+      (!allowedSet || allowedSet.has(s.id)) &&
+      (!s.expiration_time || Number(s.expiration_time) > nowMs),
   );
 
   // Batch enqueue in chunks so D1 statement parameter & batch limits stay bounded cleanly.
@@ -1480,7 +1680,20 @@ async function processPipelineDeliveries(env, dateString, summary, deps = {}) {
   const batchLimit = deps.batchLimit ?? PUSH_DELIVERY_BATCH_LIMIT;
   const concurrency = deps.concurrency ?? PUSH_DELIVERY_CONCURRENCY;
 
-  await expirePreviousDateDeliveries(env, dateString, nowIso);
+  if (!deps.isIsolatedTest) {
+    await expirePreviousDateDeliveries(env, dateString, nowIso);
+  }
+
+  const allowedSet = Array.isArray(deps.onlySubscriptionIds)
+    ? new Set(deps.onlySubscriptionIds)
+    : null;
+  if (allowedSet && allowedSet.size === 0) return;
+
+  const singleTargetId = allowedSet && allowedSet.size === 1 ? [...allowedSet][0] : null;
+  const targetFilterSql = singleTargetId ? ' AND d.subscription_id = ?' : '';
+  const bindArgs = singleTargetId
+    ? [dateString, singleTargetId, nowIso, batchLimit]
+    : [dateString, nowIso, batchLimit];
 
   const dueRes = await env.DB.prepare(
     `SELECT
@@ -1501,14 +1714,14 @@ async function processPipelineDeliveries(env, dateString, summary, deps = {}) {
      FROM notification_deliveries d
      JOIN notification_jobs j ON j.id = d.job_id
      JOIN push_subscriptions s ON s.id = d.subscription_id
-     WHERE j.mission_date_utc = ?
+     WHERE j.mission_date_utc = ?${targetFilterSql}
        AND s.is_active = 1
        AND d.status IN ('pending', 'retry')
        AND (d.next_retry_at IS NULL OR d.next_retry_at <= ?)
      ORDER BY d.created_at ASC
      LIMIT ?`,
   )
-    .bind(dateString, nowIso, batchLimit)
+    .bind(...bindArgs)
     .all();
 
   const dueRows = dueRes?.results ?? [];
@@ -1613,11 +1826,19 @@ async function processPipelineDeliveries(env, dateString, summary, deps = {}) {
       )
         .bind(status, nowIso, nowIso, item.delivery_id)
         .run();
-      await env.DB.prepare(
-        'UPDATE push_subscriptions SET last_notified_utc=?, last_delivered_at=?, last_failure_at=NULL, fail_count=0, last_error_status=NULL, last_error_message=NULL, next_retry_at=NULL, updated_at=? WHERE id=?',
-      )
-        .bind(item.mission_date_utc || dateString, nowIso, nowIso, item.subscription_id)
-        .run();
+      if (deps.isIsolatedTest) {
+        await env.DB.prepare(
+          'UPDATE push_subscriptions SET last_delivered_at=?, last_failure_at=NULL, fail_count=0, last_error_status=NULL, last_error_message=NULL, next_retry_at=NULL, updated_at=? WHERE id=?',
+        )
+          .bind(nowIso, nowIso, item.subscription_id)
+          .run();
+      } else {
+        await env.DB.prepare(
+          'UPDATE push_subscriptions SET last_notified_utc=?, last_delivered_at=?, last_failure_at=NULL, fail_count=0, last_error_status=NULL, last_error_message=NULL, next_retry_at=NULL, updated_at=? WHERE id=?',
+        )
+          .bind(item.mission_date_utc || dateString, nowIso, nowIso, item.subscription_id)
+          .run();
+      }
       return;
     }
 

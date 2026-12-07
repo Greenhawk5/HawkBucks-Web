@@ -9,7 +9,9 @@ import {
   getAdminSession,
   getPushDiagnostics,
   getTurnstileSiteKey,
+  sendIsolatedTestMission,
   sendTestPush,
+  type AdminIsolatedTestMissionResult,
   type AdminTestPushResult,
   type PushDiagnosticsSummary,
 } from "@/lib/cms/admin.loader";
@@ -588,7 +590,18 @@ function Dashboard(props: {
 function NotificationTestCard() {
   const reminders = useReminderNotifications();
   const [pending, setPending] = useState(false);
+  const [missionPending, setMissionPending] = useState(false);
   const [result, setResult] = useState<AdminTestPushResult | null>(null);
+  const [missionResult, setMissionResult] = useState<AdminIsolatedTestMissionResult | null>(null);
+  const [scenarioKey, setScenarioKey] = useState("isolated-v1");
+  const [swReceipt, setSwReceipt] = useState<{
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+    test: boolean;
+    receivedAt: number;
+  } | null>(null);
   const [diagnostics, setDiagnostics] = useState<PushDiagnosticsSummary | null>(null);
   const subscribed = reminders.state === "on" && reminders.endpoint !== null;
 
@@ -604,8 +617,28 @@ function NotificationTestCard() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "hawkbucks:push-received") {
+        setSwReceipt({
+          title: String(event.data.title ?? ""),
+          body: String(event.data.body ?? ""),
+          url: String(event.data.url ?? "/vbucks-missions"),
+          tag: String(event.data.tag ?? ""),
+          test: Boolean(event.data.test),
+          receivedAt: Number(event.data.receivedAt ?? Date.now()),
+        });
+      }
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
+  }, []);
+
   async function handleTestPush() {
-    if (pending || !reminders.endpoint) return;
+    if (pending || missionPending || !reminders.endpoint) return;
     setPending(true);
     setResult(null);
     try {
@@ -623,6 +656,33 @@ function NotificationTestCard() {
       });
     } finally {
       setPending(false);
+    }
+  }
+
+  async function handleIsolatedMissionTest(explicitKey?: string) {
+    if (pending || missionPending || !reminders.endpoint) return;
+    const activeKey = explicitKey ?? scenarioKey;
+    if (explicitKey) setScenarioKey(explicitKey);
+    setMissionPending(true);
+    setMissionResult(null);
+    try {
+      const outcome = await sendIsolatedTestMission({
+        data: { endpoint: reminders.endpoint, scenarioKey: activeKey },
+      });
+      setMissionResult(outcome);
+      void getPushDiagnostics()
+        .then((data) => setDiagnostics(data))
+        .catch(() => undefined);
+    } catch (error) {
+      setMissionResult({
+        success: false,
+        delivered: false,
+        deduplicated: false,
+        status: 0,
+        message: error instanceof Error ? error.message : "Isolated mission test failed.",
+      });
+    } finally {
+      setMissionPending(false);
     }
   }
 
@@ -675,17 +735,21 @@ function NotificationTestCard() {
         <div className="mb-3 rounded-lg border px-3 py-2 text-xs cc-hairline">
           <div className="mb-1 font-semibold opacity-75">Recent Notification Jobs</div>
           <ul className="space-y-1">
-            {diagnostics.recentJobs.slice(0, 3).map((job) => (
-              <li key={job.id} className="flex items-center justify-between gap-2 tabular-nums">
-                <span>
-                  {job.mission_date_utc} ({job.mission_count}m / {job.total_vbucks} V-Bucks)
-                </span>
-                <span className="opacity-80">
-                  {job.status}: {job.sent_count}/{job.target_count} sent
-                  {job.failed_count > 0 ? `, ${job.failed_count} fail` : ""}
-                </span>
-              </li>
-            ))}
+            {diagnostics.recentJobs.slice(0, 5).map((job) => {
+              const isTest = job.mission_date_utc.startsWith("test:");
+              return (
+                <li key={job.id} className="flex items-center justify-between gap-2 tabular-nums">
+                  <span>
+                    {isTest ? "[ISOLATED TEST] " : ""}
+                    {job.mission_date_utc} ({job.mission_count}m / {job.total_vbucks} V-Bucks)
+                  </span>
+                  <span className="opacity-80">
+                    {job.status}: {job.sent_count}/{job.target_count} sent
+                    {job.failed_count > 0 ? `, ${job.failed_count} fail` : ""}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}
@@ -694,17 +758,42 @@ function NotificationTestCard() {
           Enable notifications on this device first (sidebar bell icon), then send the test push.
         </p>
       ) : null}
-      <button
-        type="button"
-        onClick={() => {
-          void handleTestPush();
-        }}
-        disabled={pending || !subscribed}
-        className="cc-btn cc-btn-primary cc-btn-sm"
-      >
-        <BellRing aria-hidden="true" className="h-4 w-4" />
-        {pending ? "Sending…" : "Send test push"}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            void handleTestPush();
+          }}
+          disabled={pending || missionPending || !subscribed}
+          className="cc-btn cc-btn-primary cc-btn-sm"
+        >
+          <BellRing aria-hidden="true" className="h-4 w-4" />
+          {pending ? "Sending…" : "Send test push"}
+        </button>
+        <button
+          type="button"
+          data-testid="send-isolated-mission-btn"
+          onClick={() => {
+            void handleIsolatedMissionTest();
+          }}
+          disabled={pending || missionPending || !subscribed}
+          className="cc-btn cc-btn-secondary cc-btn-sm"
+        >
+          <BellRing aria-hidden="true" className="h-4 w-4" />
+          {missionPending ? "Running pipeline…" : "Send isolated test mission (this device only)"}
+        </button>
+        <button
+          type="button"
+          data-testid="send-isolated-mission-new-btn"
+          onClick={() => {
+            void handleIsolatedMissionTest(`isolated-${Date.now()}`);
+          }}
+          disabled={pending || missionPending || !subscribed}
+          className="cc-btn cc-btn-ghost cc-btn-sm"
+        >
+          New isolated mission event
+        </button>
+      </div>
       {result ? (
         result.delivered ? (
           <CmsNotice kind="success">
@@ -719,6 +808,40 @@ function NotificationTestCard() {
             push service — not the WebBox scheduler.
           </CmsNotice>
         )
+      ) : null}
+      {missionResult ? (
+        missionResult.deduplicated ? (
+          <CmsNotice kind="success">
+            Duplicate isolated mission prevented (job {missionResult.jobId ?? "existing"}, sent{" "}
+            {missionResult.sentCount ?? 0}/{missionResult.targetCount ?? 1}, scenario{" "}
+            {missionResult.scenarioKey}).
+          </CmsNotice>
+        ) : missionResult.delivered ? (
+          <CmsNotice kind="success">
+            Isolated mission pipeline delivered (HTTP {missionResult.status}, job{" "}
+            {missionResult.jobId}, delivery {missionResult.deliveryStatus}, target sub{" "}
+            {missionResult.subscriptionTag}, {missionResult.sentCount}/{missionResult.targetCount}{" "}
+            sent). Click the same button again to verify deduplication.
+          </CmsNotice>
+        ) : (
+          <CmsNotice kind="error">
+            Isolated mission test failed (HTTP {missionResult.status}): {missionResult.message}
+          </CmsNotice>
+        )
+      ) : null}
+      {swReceipt ? (
+        <div
+          data-testid="sw-push-receipt"
+          className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs"
+        >
+          <div className="font-semibold">
+            Browser Service Worker decrypted &amp; displayed notification
+          </div>
+          <div className="mt-0.5 opacity-90">
+            Title: &quot;{swReceipt.title}&quot; · Body: &quot;{swReceipt.body}&quot; · Target:{" "}
+            {swReceipt.url}
+          </div>
+        </div>
       ) : null}
     </CmsCard>
   );

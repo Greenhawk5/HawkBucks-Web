@@ -158,8 +158,14 @@ export const CMS_MUTATION_INVENTORY: CmsMutationInventoryEntry[] = [
   },
   {
     file: "../src/lib/cms/admin.loader.ts",
-    mutations: ["adminLogin", "adminLogout", "sendTestPush"],
-    families: ["session issuance", "session revocation", "login throttle", "diagnostic push send"],
+    mutations: ["adminLogin", "adminLogout", "sendTestPush", "sendIsolatedTestMission"],
+    families: [
+      "session issuance",
+      "session revocation",
+      "login throttle",
+      "diagnostic push send",
+      "isolated mission pipeline test",
+    ],
   },
 ];
 
