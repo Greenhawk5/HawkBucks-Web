@@ -374,9 +374,8 @@ export const arSA: TranslationDictionary = {
     close: "إغلاق الترحيب",
   },
   notifications: {
-    pushTitle: "\u0645\u0647\u0627\u0645 V-Bucks \u0645\u062a\u0627\u062d\u0629!",
-    pushBody:
-      "\u062a\u0641\u0636\u0644 \u0628\u0627\u0644\u0627\u0637\u0644\u0627\u0639 \u0639\u0644\u064a\u0647\u0627.",
+    pushTitle: "مهام جديدة متاحة اليوم!",
+    pushBody: "تنتظرك مهام جديدة على HawkBucks. تفضل بزيارتنا اليوم لاستكشاف المهام المتاحة!",
     enabled: "التنبيهات مفعلة. HawkBucks سيذكرك بمراجعة المهام اليومية.",
     disabled: "التنبيهات متوقفة.",
     blocked: "إشعارات المتصفح محظورة. يمكنك إعادة تفعيلها من إعدادات الموقع.",
@@ -390,7 +389,7 @@ export const arSA: TranslationDictionary = {
     expiredLabel: "انتهت صلاحية اشتراك الإشعارات — أعد التفعيل",
     setupFailed: "تعذر إكمال إعداد الإشعارات. تحقق من اتصالك وحاول مرة أخرى.",
     disablePartial: "تم تعطيل الإشعارات على هذا الجهاز، لكن تعذر تأكيد التنظيف على الخادم.",
-    viewMissionCta: "عرض المهمة",
+    viewMissionCta: "عرض المهام",
     enableLabel: "تفعيل إشعارات التذكير",
     disableLabel: "تعطيل إشعارات التذكير",
     blockedLabel: "إشعارات التذكير محظورة",

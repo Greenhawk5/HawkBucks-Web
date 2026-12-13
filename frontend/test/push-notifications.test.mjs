@@ -425,81 +425,100 @@ test("permanent failure deactivates; transient failure records without deactivat
   assert.equal(push.isTransientPushFailure(410), false);
 });
 
-test("payload supports fallback and dynamic mission-enriched localized content with CTA and direct route", () => {
+test("payload stays generic, localized, with CTA and direct route across any mission context", () => {
   const de = JSON.parse(
     new TextDecoder().decode(push.buildPushPayload({ language: "de" }, "2026-09-24")),
   );
   assert.equal(de.url, "/de/vbucks-missions");
-  assert.equal(de.cta, "Mission ansehen");
+  assert.equal(de.cta, "Missionen ansehen");
   const en = JSON.parse(
     new TextDecoder().decode(push.buildPushPayload({ language: "en" }, "2026-09-24")),
   );
   assert.equal(en.url, "/vbucks-missions");
-  assert.equal(en.title, "V-Bucks missions are available!");
-  assert.equal(en.body, "Check them out.");
-  assert.equal(en.cta, "View Mission");
-  const singleMission = JSON.parse(
-    new TextDecoder().decode(
-      push.buildPushPayload({ language: "en" }, "2026-09-24", {
-        missions: [
-          {
-            reward: 50,
-            mission: "Fight the Storm",
-            area: "Twine Peaks",
-            zone: "Forest",
-            powerLevel: 88,
-          },
-        ],
-        totalVbucks: 50,
-      }),
-    ),
+  assert.equal(en.title, "New Missions Available Today!");
+  assert.equal(
+    en.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
   );
-  assert.match(singleMission.title, /50 V-Bucks/);
-  assert.match(singleMission.title, /Fight the Storm/);
-  assert.match(singleMission.body, /Twine Peaks/);
-  assert.equal(singleMission.url, "/vbucks-missions");
+  assert.equal(en.cta, "View Missions");
+
+  const multiContext = {
+    missions: [
+      {
+        id: "twine-1",
+        alertGuid: "guid-1",
+        reward: 50,
+        mission: "Fight the Storm",
+        area: "Twine Peaks",
+        zone: "Forest",
+        powerLevel: 88,
+      },
+      {
+        id: "stonewood-1",
+        alertGuid: "guid-2",
+        reward: 25,
+        mission: "Retrieve the Data",
+        area: "Stonewood",
+        zone: "The Suburbs",
+        powerLevel: 9,
+      },
+    ],
+    totalVbucks: 75,
+  };
+
   for (const lang of ["en", "es", "fr", "ru", "de", "pt", "zh", "ar-SA", "fa-IR"]) {
+    const raw = new TextDecoder().decode(
+      push.buildPushPayload({ language: lang }, "2026-09-24", multiContext),
+    );
+    const payload = JSON.parse(raw);
     const s = push.pushStringsFor(lang);
-    assert.ok(s.title.includes("V-Bucks"), `${lang} title must keep the V-Bucks term`);
-    assert.ok(s.body.trim().length > 0, `${lang} body must be non-empty`);
+    assert.equal(payload.title, s.title);
+    assert.equal(payload.body, s.body);
+    assert.equal(payload.cta, s.cta);
+    assert.equal(payload.tag, "hawkbucks-missions-2026-09-24");
+    assert.equal(payload.url, lang === "en" ? "/vbucks-missions" : `/${lang}/vbucks-missions`);
+    assert.ok(s.title.trim().length > 0, `${lang} title must be non-empty`);
+    assert.ok(s.body.includes("HawkBucks"), `${lang} body must preserve HawkBucks`);
     assert.ok(s.cta.trim().length > 0, `${lang} cta must be non-empty`);
+    assert.doesNotMatch(
+      `${payload.title} ${payload.body} ${payload.cta} ${payload.tag}`,
+      /Fight the Storm|Retrieve the Data|Twine Peaks|Stonewood|Forest|Suburbs|V-Bucks|PL\s*\d|\b75\b|\b50\b|\b25\b|\b88\b|guid-/i,
+      `${lang} visible notification fields must never expose mission details`,
+    );
   }
 });
 
-// REQUIREMENT 2 — the WebBox daily copy. The title announces availability and
-// the body is a short invitation. Retired wording must never come back, in
-// either the server table or the Service Worker fallback.
-test("WebBox daily notification copy announces availability in every locale", () => {
+// REQUIREMENT 2 — generic re-engagement copy across all 9 locales and sw.js fallback.
+test("daily notification copy is generic, concise, and synchronized across every locale", () => {
   const locales = ["en", "es", "fr", "ru", "de", "pt", "zh", "ar-SA", "fa-IR"];
   for (const lang of locales) {
-    const { title, body } = push.pushStringsFor(lang);
-    // The brand term stays untranslated and leads the title.
-    assert.ok(title.includes("V-Bucks"), `${lang} title must keep the V-Bucks term`);
+    const { title, body, cta } = push.pushStringsFor(lang);
     assert.ok(title.trim().length > 0, `${lang} title must be non-empty`);
     assert.ok(body.trim().length > 0, `${lang} body must be non-empty`);
-    // Both halves must survive the sw.js truncation limits (title 120, body 200).
+    assert.ok(cta.trim().length > 0, `${lang} cta must be non-empty`);
+    assert.ok(body.includes("HawkBucks"), `${lang} body must keep the HawkBucks brand`);
+    // Must stay within sw.js slice caps without truncation.
     assert.ok(title.length <= 120, `${lang} title is ${title.length} chars — too long`);
-    assert.ok(body.length <= 200, `${lang} body is ${body.length} chars — too long`);
-    // A notification is two short lines, not a paragraph.
-    assert.ok(body.length <= 60, `${lang} body is ${body.length} chars — not concise`);
+    assert.ok(body.length <= 180, `${lang} body is ${body.length} chars — too long`);
+    assert.ok(cta.length <= 40, `${lang} cta is ${cta.length} chars — too long`);
   }
 
-  // Retired wording must not reappear anywhere.
+  // Retired or mission-specific wording must not appear anywhere.
   const banned = [
     "Daily missions are ready",
-    "Daily V-Bucks missions are ready",
+    "V-Bucks",
     "ready to check",
-    "daily",
     "every 30",
     "every morning",
     "guaranteed",
   ];
   for (const lang of locales) {
-    const { title, body } = push.pushStringsFor(lang);
+    const { title, body, cta } = push.pushStringsFor(lang);
     for (const phrase of banned) {
       for (const [field, value] of [
         ["title", title],
         ["body", body],
+        ["cta", cta],
       ]) {
         assert.ok(
           !value.toLowerCase().includes(phrase.toLowerCase()),
@@ -511,24 +530,28 @@ test("WebBox daily notification copy announces availability in every locale", ()
 
   // Exact English fallback copy & CTA.
   const en = push.pushStringsFor("en");
-  assert.equal(en.title, "V-Bucks missions are available!");
-  assert.equal(en.body, "Check them out.");
-  assert.equal(en.cta, "View Mission");
+  assert.equal(en.title, "New Missions Available Today!");
+  assert.equal(
+    en.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
+  );
+  assert.equal(en.cta, "View Missions");
 });
 
 test("the service worker fallback carries the same product copy", async () => {
   const sw = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
   assert.doesNotMatch(
     sw,
-    /Daily missions are ready/,
-    "the last-resort fallback must not resurrect the retired copy",
+    /Daily missions are ready|V-Bucks missions are available/i,
+    "the last-resort fallback must not resurrect retired copy",
   );
-  assert.match(sw, /V-Bucks/);
+  assert.match(sw, /HawkBucks/);
   // The fallback must mirror the English server copy so a malformed payload
   // never renders something less useful than a well-formed one.
   const en = push.pushStringsFor("en");
   assert.ok(sw.includes(en.body), "sw.js fallback body must match PUSH_STRINGS.en");
   assert.ok(sw.includes(en.title), "sw.js fallback title must match PUSH_STRINGS.en");
+  assert.ok(sw.includes(en.cta), "sw.js fallback cta must match PUSH_STRINGS.en");
 });
 
 test("WebBox and test payloads are shape-compatible for showNotification()", () => {
@@ -669,14 +692,21 @@ test("all nine locales ship notification keys with preserved terms", async () =>
       assert.ok(n[key].trim().length > 0, `${locale}.notifications.${key} empty`);
       assert.equal(translate(`notifications.${key}`, locale), n[key]);
     }
-    // These keys are the maintained copy reference for the WebBox daily
+    // These keys are the maintained copy reference for the daily re-engagement
     // notification. worker/push.js PUSH_STRINGS is what actually reaches the
     // device (the browser never authors a push payload), so the two must never
     // drift — that is why they are maintained rather than left as dead keys.
     const delivered = push.pushStringsFor(locale);
     assert.equal(n.pushTitle, delivered.title, `${locale} pushTitle drifted from PUSH_STRINGS`);
     assert.equal(n.pushBody, delivered.body, `${locale} pushBody drifted from PUSH_STRINGS`);
-    assert.ok(n.pushTitle.includes("V-Bucks"), `${locale} pushTitle must keep V-Bucks`);
+    assert.equal(
+      n.viewMissionCta,
+      delivered.cta,
+      `${locale} viewMissionCta drifted from PUSH_STRINGS`,
+    );
+    assert.ok(n.pushBody.includes("HawkBucks"), `${locale} pushBody must preserve HawkBucks`);
+    assert.ok(!n.pushTitle.includes("V-Bucks"), `${locale} pushTitle must not include V-Bucks`);
+    assert.ok(!n.pushBody.includes("V-Bucks"), `${locale} pushBody must not include V-Bucks`);
   }
 });
 

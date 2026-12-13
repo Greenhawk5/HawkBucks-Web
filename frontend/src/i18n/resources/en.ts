@@ -386,8 +386,9 @@ export const en: TranslationDictionary = {
     close: "Close welcome",
   },
   notifications: {
-    pushTitle: "V-Bucks missions are available!",
-    pushBody: "Check them out.",
+    pushTitle: "New Missions Available Today!",
+    pushBody:
+      "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
     enabled: "Notifications are on. HawkBucks will notify you when new missions become available.",
     disabled: "Notifications are off.",
     blocked:
@@ -403,7 +404,7 @@ export const en: TranslationDictionary = {
     setupFailed: "Could not complete notification setup. Check your connection and try again.",
     disablePartial:
       "Notifications disabled on this device, but server cleanup could not be confirmed.",
-    viewMissionCta: "View Mission",
+    viewMissionCta: "View Missions",
     enableLabel: "Enable reminder notifications",
     disableLabel: "Disable reminder notifications",
     blockedLabel: "Reminder notifications are blocked",

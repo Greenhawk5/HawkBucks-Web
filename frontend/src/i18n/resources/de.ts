@@ -386,8 +386,9 @@ export const de: TranslationDictionary = {
     close: "Begr??ung schlie?en",
   },
   notifications: {
-    pushTitle: "V-Bucks-Missionen sind verf\u00fcgbar!",
-    pushBody: "Schau sie dir an.",
+    pushTitle: "Heute sind neue Missionen verfügbar!",
+    pushBody:
+      "Auf HawkBucks warten neue Missionen auf dich. Schau heute vorbei und entdecke alle verfügbaren Missionen!",
     enabled:
       "Benachrichtigungen sind aktiviert. HawkBucks erinnert dich an die täglichen Missionen.",
     disabled: "Benachrichtigungen sind deaktiviert.",
@@ -405,7 +406,7 @@ export const de: TranslationDictionary = {
       "Die Benachrichtigungseinrichtung konnte nicht abgeschlossen werden. Prüfe deine Verbindung.",
     disablePartial:
       "Auf diesem Gerät deaktiviert, aber Server-Bereinigung konnte nicht bestätigt werden.",
-    viewMissionCta: "Mission ansehen",
+    viewMissionCta: "Missionen ansehen",
     enableLabel: "Erinnerungsbenachrichtigungen aktivieren",
     disableLabel: "Erinnerungsbenachrichtigungen deaktivieren",
     blockedLabel: "Erinnerungsbenachrichtigungen sind blockiert",

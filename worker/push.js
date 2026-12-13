@@ -63,108 +63,54 @@ export function localizedMissionsPath(language) {
     : '/vbucks-missions';
 }
 
-// Notification copy for all 9 supported locales.
-// Every locale preserves literal "V-Bucks" (brand term, never translated), keeps fallback
-// title/body synchronized with public/sw.js, and provides dynamic single/multi mission formatters.
+// Generic re-engagement notification copy for all 9 supported locales.
+// Preserves brand "HawkBucks", avoids exposing mission-specific details or counts,
+// and keeps fallback title/body/CTA synchronized with public/sw.js.
 export const PUSH_STRINGS = {
   en: {
-    title: 'V-Bucks missions are available!',
-    body: 'Check them out.',
-    cta: 'View Mission',
-    viewMissionsCta: 'View Missions',
-    moreSuffix: (n) => `+${n} more`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks in ${count} Missions!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'New Missions Available Today!',
+    body: 'New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!',
+    cta: 'View Missions',
   },
   es: {
-    title: '¡Las misiones de V-Bucks están disponibles!',
-    body: 'Échales un vistazo.',
-    cta: 'Ver misión',
-    viewMissionsCta: 'Ver misiones',
-    moreSuffix: (n) => `+${n} más`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `¡${total} V-Bucks en ${count} misiones!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: '¡Nuevas misiones disponibles hoy!',
+    body: 'Hay nuevas misiones esperándote en HawkBucks. ¡Visítanos hoy y explora las misiones disponibles!',
+    cta: 'Ver misiones',
   },
   fr: {
-    title: 'Les missions V-Bucks sont disponibles !',
-    body: 'Jetez-y un œil.',
-    cta: 'Voir la mission',
-    viewMissionsCta: 'Voir les missions',
-    moreSuffix: (n) => `+${n} autres`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks dans ${count} missions !`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'De nouvelles missions sont disponibles aujourd’hui !',
+    body: 'De nouvelles missions vous attendent sur HawkBucks. Passez aujourd’hui pour découvrir les missions disponibles !',
+    cta: 'Voir les missions',
   },
   ru: {
-    title: 'Миссии V-Bucks доступны!',
-    body: 'Загляните и посмотрите.',
-    cta: 'Открыть миссию',
-    viewMissionsCta: 'Смотреть миссии',
-    moreSuffix: (n) => `и ещё ${n}`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks в ${count} миссиях!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'Сегодня доступны новые миссии!',
+    body: 'На HawkBucks вас ждут новые миссии. Загляните сегодня, чтобы посмотреть доступные миссии!',
+    cta: 'Смотреть миссии',
   },
   de: {
-    title: 'V-Bucks-Missionen sind verfügbar!',
-    body: 'Schau sie dir an.',
-    cta: 'Mission ansehen',
-    viewMissionsCta: 'Missionen ansehen',
-    moreSuffix: (n) => `+${n} weitere`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks in ${count} Missionen!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'Heute sind neue Missionen verfügbar!',
+    body: 'Auf HawkBucks warten neue Missionen auf dich. Schau heute vorbei und entdecke alle verfügbaren Missionen!',
+    cta: 'Missionen ansehen',
   },
   pt: {
-    title: 'Missões de V-Bucks disponíveis!',
-    body: 'Dê uma olhada.',
-    cta: 'Ver missão',
-    viewMissionsCta: 'Ver missões',
-    moreSuffix: (n) => `+${n} mais`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks em ${count} missões!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'Novas missões disponíveis hoje!',
+    body: 'Novas missões estão esperando por você no HawkBucks. Acesse hoje para explorar as missões disponíveis!',
+    cta: 'Ver missões',
   },
   zh: {
-    title: 'V-Bucks 任务已上线！',
-    body: '快来看看吧。',
+    title: '今日有新任务上线！',
+    body: 'HawkBucks 有新任务正等着您。今天就来看看当前可用的任务吧！',
     cta: '查看任务',
-    viewMissionsCta: '查看任务',
-    moreSuffix: (n) => `另含 ${n} 个`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${count} 个任务共 ${total} V-Bucks！`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
   },
   'ar-SA': {
-    title: 'مهام V-Bucks متاحة!',
-    body: 'تفضل بالاطلاع عليها.',
-    cta: 'عرض المهمة',
-    viewMissionsCta: 'عرض المهام',
-    moreSuffix: (n) => `+${n} أخرى`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks في ${count} مهام!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'مهام جديدة متاحة اليوم!',
+    body: 'تنتظرك مهام جديدة على HawkBucks. تفضل بزيارتنا اليوم لاستكشاف المهام المتاحة!',
+    cta: 'عرض المهام',
   },
   'fa-IR': {
-    title: 'مأموریت‌های V-Bucks در دسترس است!',
-    body: 'نگاهی بیندازید.',
-    cta: 'مشاهده مأموریت',
-    viewMissionsCta: 'مشاهده مأموریت‌ها',
-    moreSuffix: (n) => `و ${n} مورد دیگر`,
-    singleTitle: (reward, name) => `${reward} V-Bucks — ${name}`,
-    singleBody: (location, cta) => `${location} • ${cta}`,
-    multiTitle: (total, count) => `${total} V-Bucks در ${count} مأموریت!`,
-    multiBody: (summary, cta) => `${summary} • ${cta}`,
+    title: 'مأموریت‌های جدید امروز در دسترس است!',
+    body: 'مأموریت‌های جدید در HawkBucks منتظر شماست. همین امروز سر بزنید و مأموریت‌های موجود را ببینید!',
+    cta: 'مشاهده مأموریت‌ها',
   },
 };
 
@@ -706,57 +652,16 @@ export async function encryptPushPayload(subscription, payloadBytes, options = {
   return body;
 }
 
-function formatMissionLocation(mission) {
-  const parts = [];
-  if (mission?.area) parts.push(String(mission.area));
-  if (mission?.zone) parts.push(String(mission.zone));
-  if (Number.isFinite(Number(mission?.powerLevel)) && Number(mission.powerLevel) > 0) {
-    parts.push(`PL ${Number(mission.powerLevel)}`);
-  }
-  return parts.join(' — ');
-}
-
-// Build actionable, localized Web Push payload.
-// Includes dynamic Mission title, reward, location, CTA, and direct localized /vbucks-missions URL
-// when mission context is present; cleanly falls back to static copy if omitted.
-export function buildPushPayload(subscription, dateString, context = null) {
+// Build generic, localized Web Push re-engagement payload.
+// Intentionally excludes mission titles, rewards, locations, zones, PL, and counts;
+// internal mission metadata stays in D1 notification_jobs / notification_deliveries only.
+export function buildPushPayload(subscription, dateString, _context = null) {
   const lang = isSupportedPushLanguage(subscription?.language) ? subscription.language : 'en';
   const strings = pushStringsFor(lang);
   const url = localizedMissionsPath(lang);
-  const missions = Array.isArray(context?.missions) ? context.missions.filter(Boolean) : [];
-  const totalVbucks = Number(
-    context?.totalVbucks ?? missions.reduce((sum, m) => sum + Number(m?.reward || 0), 0),
-  );
-
-  let title = strings.title;
-  let body = strings.body;
-  let cta = strings.cta;
-
-  if (missions.length === 1 && totalVbucks > 0) {
-    const m = missions[0];
-    const reward = Number(m.reward || totalVbucks);
-    const missionName = m.mission || 'Save the World';
-    const location = formatMissionLocation(m);
-    title = truncateText(strings.singleTitle(reward, missionName), 110);
-    body = truncateText(
-      location ? strings.singleBody(location, strings.cta) : `${strings.body} ${strings.cta}`,
-      180,
-    );
-  } else if (missions.length > 1 && totalVbucks > 0) {
-    cta = strings.viewMissionsCta;
-    const sorted = [...missions].sort((a, b) => Number(b?.reward || 0) - Number(a?.reward || 0));
-    const lead = sorted[0];
-    const leadText = `${lead?.area || lead?.mission || 'Mission'} (${Number(lead?.reward || 0)} V-Bucks)`;
-    const second = sorted[1];
-    let summary = leadText;
-    if (sorted.length === 2 && second) {
-      summary = `${leadText}, ${second.area || second.mission || 'Mission'} (${Number(second.reward || 0)} V-Bucks)`;
-    } else if (sorted.length > 2) {
-      summary = `${leadText} ${strings.moreSuffix(sorted.length - 1)}`;
-    }
-    title = truncateText(strings.multiTitle(totalVbucks, missions.length), 110);
-    body = truncateText(strings.multiBody(summary, cta), 180);
-  }
+  const title = truncateText(strings.title, 110);
+  const body = truncateText(strings.body, 180);
+  const cta = truncateText(strings.cta, 40);
 
   return new TextEncoder().encode(
     JSON.stringify({
@@ -765,7 +670,7 @@ export function buildPushPayload(subscription, dateString, context = null) {
       cta,
       url,
       date: dateString,
-      tag: `hawkbucks-missions-${dateString}${missions.length > 0 ? `-${missions.length}` : ''}`,
+      tag: dateString ? `hawkbucks-missions-${dateString}` : 'hawkbucks-missions',
     }),
   );
 }

@@ -18,10 +18,10 @@ function sanitizeRelativeUrl(raw, fallback = "/vbucks-missions") {
 self.addEventListener("push", (event) => {
   // Fallback copy synchronized with PUSH_STRINGS.en.
   const fallback = {
-    title: "V-Bucks missions are available!",
-    body: "Check them out.",
+    title: "New Missions Available Today!",
+    body: "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
     url: "/vbucks-missions",
-    cta: "View Mission",
+    cta: "View Missions",
     tag: "hawkbucks-missions",
   };
   let isTestPayload = false;

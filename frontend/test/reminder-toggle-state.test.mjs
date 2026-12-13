@@ -475,14 +475,14 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
 
   vm.runInNewContext(swSource, sandbox);
 
-  // 1. Simulate incoming push event with dynamic mission payload while website is closed.
+  // 1. Simulate incoming push event with generic re-engagement payload while website is closed.
   const pushWaits = [];
   listeners.get("push")({
     data: {
       json: () => ({
-        title: "50 V-Bucks — Fight the Storm",
-        body: "Twine Peaks — PL 88 • View Mission",
-        cta: "View Mission",
+        title: "New Missions Available Today!",
+        body: "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
+        cta: "View Missions",
         url: "/es/vbucks-missions",
         tag: "hawkbucks-missions-2026-12-08",
       }),
@@ -491,13 +491,34 @@ test("service worker executes push, notificationclick (focus/openWindow), and pu
   });
   await Promise.all(pushWaits);
   assert.equal(shownNotifications.length, 1);
-  assert.equal(shownNotifications[0].title, "50 V-Bucks — Fight the Storm");
-  assert.equal(shownNotifications[0].opts.actions[0].title, "View Mission");
+  assert.equal(shownNotifications[0].title, "New Missions Available Today!");
+  assert.equal(
+    shownNotifications[0].opts.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
+  );
+  assert.equal(shownNotifications[0].opts.actions[0].title, "View Missions");
   assert.equal(shownNotifications[0].opts.data.url, "/es/vbucks-missions");
   assert.equal(postedMessages.length, 1);
   assert.equal(postedMessages[0].type, "hawkbucks:push-received");
-  assert.equal(postedMessages[0].title, "50 V-Bucks — Fight the Storm");
+  assert.equal(postedMessages[0].title, "New Missions Available Today!");
+  assert.equal(postedMessages[0].cta, "View Missions");
   assert.equal(postedMessages[0].url, "/es/vbucks-missions");
+
+  // 1b. Simulate malformed/empty push payload -> sw.js falls back cleanly to generic English copy & CTA.
+  const emptyWaits = [];
+  listeners.get("push")({
+    data: { json: () => null },
+    waitUntil: (p) => emptyWaits.push(p),
+  });
+  await Promise.all(emptyWaits);
+  assert.equal(shownNotifications.length, 2);
+  assert.equal(shownNotifications[1].title, "New Missions Available Today!");
+  assert.equal(
+    shownNotifications[1].opts.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
+  );
+  assert.equal(shownNotifications[1].opts.actions[0].title, "View Missions");
+  assert.equal(shownNotifications[1].opts.data.url, "/vbucks-missions");
 
   // 2. Simulate notificationclick when all tabs are closed -> openWindow('/es/vbucks-missions').
   sandbox.self.clients.matchAll = async () => [];

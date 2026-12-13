@@ -323,40 +323,52 @@ test("E2E real D1 SQLite: subscribe -> detect new missions -> fanout -> browser 
   assert.equal(summary.transientFailures, 0);
   assert.equal(deliveredPayloads.length, 2);
 
-  // Decrypt desktop notification in simulated browser and verify mission title, CTA, and /vbucks-missions URL!
+  // Decrypt desktop notification in simulated browser and verify generic re-engagement copy, CTA, and /vbucks-missions URL without mission metadata leaks!
   const desktopReq = deliveredPayloads.find((d) => d.url === desktop.record.endpoint);
-  const desktopJson = JSON.parse(
-    Buffer.from(
-      await decryptAes128GcmPayload(
-        push,
-        desktopReq.body,
-        desktop.keyPair,
-        desktop.p256dhBytes,
-        desktop.authBytes,
-      ),
-    ).toString("utf8"),
+  const desktopText = Buffer.from(
+    await decryptAes128GcmPayload(
+      push,
+      desktopReq.body,
+      desktop.keyPair,
+      desktop.p256dhBytes,
+      desktop.authBytes,
+    ),
+  ).toString("utf8");
+  const desktopJson = JSON.parse(desktopText);
+  assert.equal(desktopJson.title, "New Missions Available Today!");
+  assert.equal(
+    desktopJson.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
   );
-  assert.match(desktopJson.title, /50 V-Bucks/);
-  assert.match(desktopJson.title, /Fight the Storm/);
-  assert.match(desktopJson.body, /Twine Peaks/);
-  assert.equal(desktopJson.cta, "View Mission");
+  assert.equal(desktopJson.cta, "View Missions");
   assert.equal(desktopJson.url, "/vbucks-missions");
-
-  // Decrypt Spanish mobile notification in simulated browser!
-  const mobileReq = deliveredPayloads.find((d) => d.url === mobile.record.endpoint);
-  const mobileJson = JSON.parse(
-    Buffer.from(
-      await decryptAes128GcmPayload(
-        push,
-        mobileReq.body,
-        mobile.keyPair,
-        mobile.p256dhBytes,
-        mobile.authBytes,
-      ),
-    ).toString("utf8"),
+  assert.equal(desktopJson.tag, "hawkbucks-missions-2026-12-08");
+  assert.doesNotMatch(
+    desktopText,
+    /Fight the Storm|Twine Peaks|Forest|V-Bucks|PL\s*88|\b50\b|\b88\b|guid-day1|twine:1:50/i,
   );
-  assert.match(mobileJson.title, /50 V-Bucks/);
+
+  // Decrypt Spanish mobile notification in simulated browser and verify generic localized copy + URL!
+  const mobileReq = deliveredPayloads.find((d) => d.url === mobile.record.endpoint);
+  const mobileText = Buffer.from(
+    await decryptAes128GcmPayload(
+      push,
+      mobileReq.body,
+      mobile.keyPair,
+      mobile.p256dhBytes,
+      mobile.authBytes,
+    ),
+  ).toString("utf8");
+  const mobileJson = JSON.parse(mobileText);
+  const esStrings = push.pushStringsFor("es");
+  assert.equal(mobileJson.title, esStrings.title);
+  assert.equal(mobileJson.body, esStrings.body);
+  assert.equal(mobileJson.cta, esStrings.cta);
   assert.equal(mobileJson.url, "/es/vbucks-missions");
+  assert.doesNotMatch(
+    mobileText,
+    /Fight the Storm|Twine Peaks|Forest|V-Bucks|PL\s*88|\b50\b|\b88\b|guid-day1|twine:1:50/i,
+  );
 
   // Repeated cron tick with identical missions must send 0 duplicate pushes!
   const repeat = await push.runPushFanout(env, async () => missionsDay1, "2026-12-08", {
@@ -397,19 +409,23 @@ test("E2E real D1 SQLite: subscribe -> detect new missions -> fanout -> browser 
     },
   });
   assert.equal(midSummary.sent, 1, "Only remaining active device receives mid-day new mission");
-  const midJson = JSON.parse(
-    Buffer.from(
-      await decryptAes128GcmPayload(
-        push,
-        midDayPayloads[0].body,
-        mobile.keyPair,
-        mobile.p256dhBytes,
-        mobile.authBytes,
-      ),
-    ).toString("utf8"),
+  const midText = Buffer.from(
+    await decryptAes128GcmPayload(
+      push,
+      midDayPayloads[0].body,
+      mobile.keyPair,
+      mobile.p256dhBytes,
+      mobile.authBytes,
+    ),
+  ).toString("utf8");
+  const midJson = JSON.parse(midText);
+  assert.equal(midJson.title, esStrings.title);
+  assert.equal(midJson.body, esStrings.body);
+  assert.equal(midJson.cta, esStrings.cta);
+  assert.doesNotMatch(
+    midText,
+    /Ride the Lightning|Plankerton|Suburbs|V-Bucks|\b30\b|\b34\b|\b80\b|guid-day1-plankerton/i,
   );
-  assert.match(midJson.title, /30 V-Bucks/);
-  assert.match(midJson.title, /Ride the Lightning/);
 
   // Verify diagnostics exposes counts & job history with ZERO secrets or endpoints!
   const diag = await push.handlePushDiagnostics(env);
@@ -688,17 +704,29 @@ test("handlePushTestMission delivers RFC8291 mission push exclusively to target 
   assert.equal(sentRequests.length, 1, "Only target device may receive isolated mission push");
   assert.equal(sentRequests[0].url, targetSub.record.endpoint);
 
-  // Decrypt actual wire payload to confirm real mission content reached RFC8291 ciphertext.
-  const decryptedBytes = await decryptAes128GcmPayload(
-    push,
-    sentRequests[0].body,
-    targetSub.keyPair,
-    targetSub.p256dhBytes,
-    targetSub.authBytes,
+  // Decrypt actual wire payload to confirm generic mission-free content reached RFC8291 ciphertext.
+  const decryptedText = new TextDecoder().decode(
+    await decryptAes128GcmPayload(
+      push,
+      sentRequests[0].body,
+      targetSub.keyPair,
+      targetSub.p256dhBytes,
+      targetSub.authBytes,
+    ),
   );
-  const decoded = JSON.parse(new TextDecoder().decode(decryptedBytes));
-  assert.equal(decoded.title, "50 V-Bucks — Fight the Storm");
+  const decoded = JSON.parse(decryptedText);
+  assert.equal(decoded.title, "New Missions Available Today!");
+  assert.equal(
+    decoded.body,
+    "New Missions are waiting for you on HawkBucks. Visit us today to explore the available Missions!",
+  );
+  assert.equal(decoded.cta, "View Missions");
   assert.equal(decoded.url, "/vbucks-missions");
+  assert.equal(decoded.tag, "hawkbucks-missions-test:2026-12-08");
+  assert.doesNotMatch(
+    decryptedText,
+    /Fight the Storm|Twine Peaks|Forest|V-Bucks|\b50\b|\b88\b|isolated-test/i,
+  );
 
   // Confirm ordinary user received 0 deliveries and target's last_notified_utc was NOT overwritten.
   const targetRow = await db

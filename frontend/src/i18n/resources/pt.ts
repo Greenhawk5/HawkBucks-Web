@@ -385,8 +385,9 @@ export const pt: TranslationDictionary = {
     close: "Fechar boas-vindas",
   },
   notifications: {
-    pushTitle: "Miss\u00f5es de V-Bucks dispon\u00edveis!",
-    pushBody: "D\u00ea uma olhada.",
+    pushTitle: "Novas missões disponíveis hoje!",
+    pushBody:
+      "Novas missões estão esperando por você no HawkBucks. Acesse hoje para explorar as missões disponíveis!",
     enabled:
       "As notificações estão ativadas. O HawkBucks vai lembrar você de conferir as missões diárias.",
     disabled: "As notificações estão desativadas.",
@@ -404,7 +405,7 @@ export const pt: TranslationDictionary = {
       "Não foi possível concluir a configuração das notificações. Verifique sua conexão e tente novamente.",
     disablePartial:
       "Notificações desativadas neste dispositivo, mas a confirmação no servidor falhou.",
-    viewMissionCta: "Ver missão",
+    viewMissionCta: "Ver missões",
     enableLabel: "Ativar notificações de lembrete",
     disableLabel: "Desativar notificações de lembrete",
     blockedLabel: "Notificações de lembrete bloqueadas",
